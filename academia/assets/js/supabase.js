@@ -721,7 +721,7 @@ export async function fetchRemoteAttendance() {
   for (const r of rows) {
     const cardNumber = profileUuidToCard.get(r.student_id);
     const classId = r.class_sessions?.class_id;
-    const at = r.class_sessions?.session_date || r.recorded_at?.slice(0, 10);
+    const at = r.class_sessions?.session_date || (r.recorded_at ? guatemalaDateStr(r.recorded_at) : '');
     if (cardNumber && classId && at) {
       log.push({ studentId: cardNumber, classId, at });
     }
@@ -808,7 +808,7 @@ export async function fetchRemoteExtraPayments(students = []) {
       period: r.period,
       amount: Number(r.amount) || 0,
       method: r.payment_method || 'efectivo',
-      paidAt: r.recorded_at?.slice(0, 10) || '',
+      paidAt: r.recorded_at ? guatemalaDateStr(r.recorded_at) : '',
       date: r.recorded_at ? formatShortDate(r.recorded_at) : ''
     };
   }).filter(Boolean);
@@ -870,13 +870,34 @@ export function formatPeriodMonth(periodStr) {
   }
 }
 
+/**
+ * Helper de fecha local de Guatemala (America/Guatemala).
+ * Retorna fecha en formato YYYY-MM-DD según el huso oficial UTC-6.
+ * Evita el desfase donde toISOString().slice(0, 10) o recorded_at.slice(0, 10)
+ * adelantan el día a partir de las 18:00 hora local.
+ */
+export function guatemalaDateStr(dateOrStr = new Date()) {
+  if (!dateOrStr) return '';
+  if (typeof dateOrStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateOrStr)) return dateOrStr;
+  const d = typeof dateOrStr === 'string' ? new Date(dateOrStr) : dateOrStr;
+  if (!d || isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Guatemala',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(d);
+}
+
 export function formatShortDate(dateOrStr) {
   if (!dateOrStr) return '';
   try {
     const date = typeof dateOrStr === 'string' ? new Date(dateOrStr.length === 10 ? `${dateOrStr}T12:00:00` : dateOrStr) : dateOrStr;
     if (isNaN(date.getTime())) return String(dateOrStr);
-    const month = new Intl.DateTimeFormat('es-GT', { month: 'short' }).format(date).replace('.', '').toLowerCase();
-    return `${date.getDate()} ${month} ${date.getFullYear()}`;
+    const day = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', day: 'numeric' }).format(date);
+    const month = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', month: 'short' }).format(date).replace('.', '').toLowerCase();
+    const year = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', year: 'numeric' }).format(date);
+    return `${day} ${month} ${year}`;
   } catch {
     return String(dateOrStr);
   }
@@ -933,7 +954,7 @@ export async function fetchRemotePayments(students = []) {
         method: r.payment_method || 'transferencia',
         reference: r.notes || '',
         date: r.recorded_at ? formatShortDate(r.recorded_at) : '',
-        paidAt: r.recorded_at?.slice(0, 10) || '',
+        paidAt: r.recorded_at ? guatemalaDateStr(r.recorded_at) : '',
         dueDate: null,
         status: 'Pagado'
       });
@@ -962,7 +983,7 @@ export async function fetchRemotePayments(students = []) {
       const dueDate = m.due_date || null;
       let dateText = 'Sin fecha de vencimiento';
       if (dueDate) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = guatemalaDateStr();
         dateText = `${dueDate < todayStr ? 'Venció' : 'Vence'} ${formatShortDate(dueDate)}`;
       }
 

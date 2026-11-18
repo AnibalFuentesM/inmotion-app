@@ -1,6 +1,7 @@
 import {
   signInWithPassword,
   loginIdToEmail,
+  guatemalaDateStr,
   updatePassword,
   signOut,
   restoreSession,
@@ -3229,7 +3230,7 @@ function studentCalendarMarkup() {
     <div class="filter-row" role="group" aria-label="Filtrar clases">
       <button class="filter-chip ${studentCalendarFilter === 'all' ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === 'all'}" data-calendar-filter="all">Todas</button>
       <button class="filter-chip ${studentCalendarFilter === 'mine' ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === 'mine'}" data-calendar-filter="mine">Mis clases</button>
-      ${Object.entries(CALENDAR_LEVEL_FILTERS).map(([id, item]) => `<button class="filter-chip ${studentCalendarFilter === id ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === id}" data-calendar-filter="${id}">${item.label}</button>`).join('')}
+      ${Object.entries(CALENDAR_LEVEL_FILTERS).map(([id, item]) => `<button class="filter-chip ${studentCalendarFilter === id ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === id}" data-calendar-filter="${escapeHtml(id)}">${escapeHtml(item.label)}</button>`).join('')}
     </div>
 
     <div class="calendar-agenda-container" aria-live="polite">
@@ -5445,7 +5446,7 @@ function renderValidationPassCard(pass) {
       ` : `
       <div class="pending-admin-actions" style="margin-top:16px">
         <div class="filter-row" style="margin-bottom:16px">
-          <button class="button button--red" type="button" data-modal-open-collect="${escapeHtml(pass.id)}">Registrar cobro de Q ${pass.amount} primero</button>
+          <button class="button button--red" type="button" data-modal-open-collect="${escapeHtml(pass.id)}">Registrar cobro de Q ${escapeHtml(pass.amount)} primero</button>
           <button class="button button--light" type="button" data-retry-validate>Volver</button>
         </div>
 
@@ -7580,7 +7581,7 @@ async function handleExtraPaymentSubmit(form, data) {
         idempotencyKey: record.id
       });
       if (result.recordedAt) {
-        record.paidAt = result.recordedAt.slice(0, 10);
+        record.paidAt = guatemalaDateStr(result.recordedAt);
         record.date = formatShortDateLocal(result.recordedAt);
       }
     } catch (err) {
@@ -8831,7 +8832,6 @@ async function syncWithSupabase() {
     if (!elements.app.classList.contains('is-hidden')) {
       renderApp();
     }
-    console.log('[In Motion] Base de datos Supabase sincronizada con éxito');
   } catch (err) {
     supabaseSyncError = err.message;
     console.warn('[In Motion] No se pudo sincronizar con Supabase:', err.message);
