@@ -149,7 +149,16 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    (imagen en `academia/assets/anuncios/`, texto alternativo en `#promoLayer` de `index.html`):
    una vez al día por dispositivo, nunca en «Ver como alumno», y deja de salir solo después de
    `PROMO.until`. Para otro anuncio se cambian id, imagen, texto alternativo y fecha.
-14. **Autorización de cámara (migración 014).** Antes de usar reconocimiento facial para la
+14. **Nunca commitear** `.env*.local` ni `.vercel/` (ya están en `.gitignore`).
+15. **Analítica de uso (migración 017).**
+    - Registra eventos de uso propio en `app_events` vía la RPC `log_events` (pantallas, videos, pasos, búsquedas, acciones del equipo y errores), sin servicios de terceros ni datos personales en `props`.
+    - Dos módulos independientes (`academia/assets/js/analytics.js` y `assets/js/analytics.js`) comparten cola y sesión por `localStorage`.
+    - Nunca registra en `?demo` ni durante «Ver como alumno» (`studentPreviewId`).
+    - Cada usuario puede apagarlo desde el aviso inicial o «Mis datos y contraseña».
+    - El tablero «Uso de la app» vive en el menú lateral de administración (`admin:analitica`).
+    - Todo evento nuevo debe documentarse en la sección 5 de `docs/analitica/ESPECIFICACION.md`.
+16. **Comentarios de alumnos (migración 018).** Alumnos, encargados y maestros mandan comentarios desde la tarjeta «¿Cómo vamos?» en su Inicio (y desde «Mis datos y contraseña») vía `submit_feedback`, con opción anónima que no guarda autor ni nivel y llega al día siguiente. La bandeja «Comentarios» (`admin:comentarios`, solo menú lateral) es exclusiva de administración para filtrar, cambiar estado y responder dentro de la app (`feedback_inbox`, `feedback_update`). Los comentarios nunca se registran en la analítica de uso (017) para preservar el anonimato.
+17. **Autorización de cámara (migración 014).** Antes de usar reconocimiento facial para la
    asistencia, cada alumno acepta o no en la app (tarjeta en su Inicio y «Mis datos y
    contraseña»; `openFaceConsentModal`). El texto vive en `FACE_CONSENT_POINTS` y su versión en
    `FACE_CONSENT_VERSION`: si cambia lo que promete el texto, se sube la versión y se vuelve a
@@ -159,7 +168,6 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    In Motion o la casilla) necesitan nombre y parentesco de quien autoriza. Administración ve el
    estado en Asistencia (`face_consent_status`). Sin 014 nada de esto aparece. La cámara todavía
    no marca asistencia.
-15. **Nunca commitear** `.env*.local` ni `.vercel/` (ya están en `.gitignore`).
 
 ## Convenciones
 

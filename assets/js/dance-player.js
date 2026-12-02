@@ -59,6 +59,7 @@ export function escapeHtml(str) {
  * @property {(isMirrored: boolean) => void} [onMirrorChange]
  * @property {(speed: number) => void} [onSpeedChange]
  * @property {(a: number|null, b: number|null, active: boolean) => void} [onLoopChange]
+ * @property {(index: number, step: { t: number, name: string }, mode: 'jump' | 'loop' | 'repeat') => void} [onStepJump]
  * @property {(isVertical: boolean, dims?: { width: number, height: number }) => void} [onOrientationDetected]
  */
 
@@ -440,12 +441,16 @@ export function createDancePlayer(container, options = {}) {
 
   function goToStep(index) {
     if (index < 0 || index >= steps.length) return;
+    const mode = isLoopActive ? 'loop' : 'jump';
     // Si ya estás repitiendo un paso, el nuevo paso también se repite.
     if (isLoopActive) {
       loopStep(index);
     } else {
       video.currentTime = steps[index].t;
       updateActiveStep();
+    }
+    if (typeof options.onStepJump === 'function') {
+      options.onStepJump(index, steps[index], mode);
     }
     const playing = video.play();
     if (playing && typeof playing.catch === 'function') playing.catch(() => {});
@@ -854,6 +859,9 @@ export function createDancePlayer(container, options = {}) {
     repeatStepBtn.addEventListener('click', () => {
       const index = Math.max(0, getStepIndexAt(video.currentTime || 0));
       loopStep(index);
+      if (typeof options.onStepJump === 'function' && steps[index]) {
+        options.onStepJump(index, steps[index], 'repeat');
+      }
       const playing = video.play();
       if (playing && typeof playing.catch === 'function') playing.catch(() => {});
     });

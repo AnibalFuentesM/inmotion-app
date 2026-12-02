@@ -49,6 +49,10 @@ export const APP_CONFIG = {
     'https://docs.google.com/spreadsheets/d/1F5vMhZXHYvsc179HOdRWyml1lqeN-uxiSQv_AwZVqvg/gviz/tq?tqx=out:json&gid=0',
   gid: 0,
   appsScriptWebAppUrl: 'https://script.google.com/macros/s/AKfycbz2ROQiqwYonLQs3JsOu1Z5YzOcUBi-glLWkL0zI8Y1ltmNdn-30IfoK0J8Xt1wGaag/exec',
+  analytics: {
+    supabaseUrl: 'https://qwjlixqtbcchyiwynfmv.supabase.co',
+    supabaseKey: 'sb_publishable_8rsKaCxrpcr7-7fZ1LKrFg_tUhbiDiu'
+  },
   requiredColumns: [
     'id',
     'step_name',
