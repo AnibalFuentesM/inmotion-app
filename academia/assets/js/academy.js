@@ -1,6 +1,7 @@
 import {
   signInWithPassword,
   loginIdToEmail,
+  guatemalaDateStr,
   updatePassword,
   signOut,
   restoreSession,
@@ -35,8 +36,26 @@ import {
   fetchSongRequests,
   createSongRequest,
   reviewSongRequest,
-  friendlyError
+  friendlyError,
+  formatShortDate,
+  setMyAnalyticsPrefs,
+  fetchAnalyticsDashboard,
+  fetchAnalyticsPerson,
+  submitFeedback,
+  fetchMyFeedback,
+  markFeedbackRepliesSeen,
+  fetchFeedbackInbox,
+  updateFeedback
 } from './supabase.js';
+import {
+  track,
+  trackScreen,
+  startAnalytics,
+  stopAnalytics,
+  setAnalyticsPaused,
+  noteFailedLogin,
+  takeFailedLogins
+} from './analytics.js';
 
 let isSupabaseConnected = false;
 // Lista de cada clase según la base (class_roster, migración 013). null = no disponible.
@@ -91,6 +110,12 @@ function clearCurrentSessionState() {
   activeSessionKey = null;
   listClassId = null;
   MUSIC_ENABLED = DEMO_MODE;
+  FEEDBACK_ENABLED = DEMO_MODE;
+  myFeedback = [];
+  feedbackCounts = null;
+  feedbackInbox = null;
+  feedbackInboxAt = 0;
+  feedbackInboxKey = '';
 }
 let TODAY = new Date();
 const WEEKDAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -106,7 +131,9 @@ const icons = {
   play: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
-  ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>'
+  ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
+  chart: '<path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V7"/><path d="M17 16v-8"/>'
 };
 
 const roleConfig = {
@@ -140,7 +167,9 @@ const roleConfig = {
       ['pases', 'Pases', 'ticket', { feature: 'passes' }],
       // En la demo va solo en el menú lateral (la barra inferior ya lleva cinco). Con
       // datos reales Pases sale de la barra y «Datos» ocupa su lugar.
-      ['datos', 'Completar datos', 'edit', { sidebarOnly: 'demo', shortLabel: 'Datos' }]
+      ['datos', 'Completar datos', 'edit', { sidebarOnly: 'demo', shortLabel: 'Datos' }],
+      ['comentarios', 'Comentarios', 'chat', { sidebarOnly: true }],
+      ['analitica', 'Uso de la app', 'chart', { sidebarOnly: true }]
     ]
   },
   guardian: {
@@ -2036,6 +2065,26 @@ const PASSES_ENABLED = DEMO_MODE;
 // La Rockola: en la demo con canciones ficticias; con datos reales se enciende cuando
 // la base tiene la tabla song_requests (migración 013, ver loadRemoteData).
 let MUSIC_ENABLED = DEMO_MODE;
+// Comentarios (migración 018). En la demo se ven; con datos reales, loadRemoteData lo
+// enciende solo si la base ya tiene la tabla (igual que MUSIC_ENABLED con la Rockola).
+let FEEDBACK_ENABLED = DEMO_MODE;
+let myFeedback = [];
+let feedbackCounts = null;
+let feedbackClientId = '';
+let feedbackFilter = { status: 'nuevo', topic: null };
+let feedbackInbox = null;
+let feedbackLimit = 50;
+let feedbackInboxAt = 0;
+let feedbackInboxKey = '';
+const FEEDBACK_TOPICS = [
+  ['clases', 'Las clases'],
+  ['maestros', 'Un maestro o maestra'],
+  ['videos', 'Los videos para practicar'],
+  ['app', 'La app'],
+  ['academia', 'La academia (horarios, salón, atención)'],
+  ['otro', 'Otra cosa']
+];
+const FEEDBACK_STATUS_LABELS = { nuevo: 'Nuevo', leido: 'Leído', resuelto: 'Resuelto' };
 
 // Lo que todavía no funciona va en una sola línea al pie del inicio del alumno,
 // en vez de tres tarjetas o botones desactivados repartidos por la pantalla.
@@ -2243,6 +2292,8 @@ function openStudentPreviewPicker() {
 
 function startStudentPreview(studentId) {
   if (activeRole !== 'admin' || !studentById(studentId)) return;
+  track('student_preview_started');
+  setAnalyticsPaused(true);
   studentPreviewId = studentId;
   setReadOnlyPreview(true);
   closeModal();
@@ -2256,6 +2307,7 @@ function endStudentPreview(route = 'alumnos') {
   if (!studentPreviewId) return;
   studentPreviewId = null;
   setReadOnlyPreview(false);
+  setAnalyticsPaused(false);
   activeRole = 'admin';
   activeRoute = route;
   history.replaceState(null, '', `#/${route}`);
@@ -2301,7 +2353,8 @@ function showPromoIfDue() {
   const reserve = layer.querySelector('#promoReserve');
   reserve.href = PROMO.reserveUrl;
   const previousFocus = document.activeElement;
-  const close = () => {
+  const close = (action = 'cerrar') => {
+    track('promo_click', { promo_id: PROMO.id, action });
     layer.classList.add('is-hidden');
     layer.setAttribute('aria-hidden', 'true');
     document.removeEventListener('keydown', onKey, true);
@@ -2309,7 +2362,7 @@ function showPromoIfDue() {
     target?.focus({ preventScroll: true });
   };
   const onKey = (event) => {
-    if (event.key === 'Escape') { event.stopPropagation(); close(); }
+    if (event.key === 'Escape') { event.stopPropagation(); close('cerrar'); }
     if (event.key === 'Tab') {
       const items = [...layer.querySelectorAll('a[href], button:not([tabindex="-1"])')];
       const index = items.indexOf(document.activeElement);
@@ -2318,9 +2371,10 @@ function showPromoIfDue() {
       items[next].focus();
     }
   };
-  layer.querySelectorAll('[data-close-promo]').forEach((button) => { button.onclick = close; });
-  reserve.onclick = close;
+  layer.querySelectorAll('[data-close-promo]').forEach((button) => { button.onclick = () => close('cerrar'); });
+  reserve.onclick = () => close('reservar');
   document.addEventListener('keydown', onKey, true);
+  track('promo_shown', { promo_id: PROMO.id });
   layer.classList.remove('is-hidden');
   layer.setAttribute('aria-hidden', 'false');
   layer.querySelector('.promo-close').focus({ preventScroll: true });
@@ -2357,6 +2411,7 @@ function setMenuOpen(open, { moveFocus = false } = {}) {
 function renderApp() {
   TODAY = new Date();
   updateShell();
+  if (isSupabaseConnected && !DEMO_MODE) trackScreen(activeRole, activeRoute);
   const key = `${activeRole}:${activeRoute}`;
   const renderer = renderers[key] || renderers[`${activeRole}:inicio`];
   const errorBanner = (isSupabaseConnected && supabaseSyncError) ? `
@@ -2805,6 +2860,7 @@ function handleMusicSuggestionSubmit(event) {
     if (submitBtn) submitBtn.disabled = true;
     createSongRequest({ studentCardId: student.id, classId: targetClass.id, song, artist, moodId: mood.id })
       .then(async () => {
+        track('song_requested', { class_id: targetClass.id, mood_id: mood.id });
         const songs = await fetchSongRequests('student');
         if (songs) state.musicSuggestions = songs.map(decorateSongRequest);
         closeModal();
@@ -2901,6 +2957,8 @@ function renderStudentHome() {
       <span class="student-welcome-mark" aria-hidden="true">IM</span>
     </header>
     ${birthdayPromptCard()}
+    ${feedbackReplyNotice()}
+    ${analyticsNoticeCard()}
     ${isSupabaseConnected && !studentPreviewId && authenticatedProfile && authenticatedProfile.birth_date && !authenticatedProfile.email ? `
     <section class="section">
       <article class="surface-card">
@@ -2979,6 +3037,8 @@ function renderStudentHome() {
       <div class="section-head"><div><h2>Tus próximas clases</h2><p>${plan.noPlan ? 'Tu plan se confirma en recepción' : `${escapeHtml(plan.planName)} · ${escapeHtml(allowanceLine)}`}</p></div></div>
       ${classCards(own, { title: 'Sin clases asignadas', detail: 'Todavía no tienes clases asignadas. Consulta el calendario para ver los horarios.' })}
     </section>
+
+    ${feedbackCard()}
 
     ${comingSoonStrip()}
 
@@ -3487,7 +3547,7 @@ function studentCalendarMarkup() {
     <div class="filter-row" role="group" aria-label="Filtrar clases">
       <button class="filter-chip ${studentCalendarFilter === 'all' ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === 'all'}" data-calendar-filter="all">Todas</button>
       <button class="filter-chip ${studentCalendarFilter === 'mine' ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === 'mine'}" data-calendar-filter="mine">Mis clases</button>
-      ${Object.entries(CALENDAR_LEVEL_FILTERS).map(([id, item]) => `<button class="filter-chip ${studentCalendarFilter === id ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === id}" data-calendar-filter="${id}">${item.label}</button>`).join('')}
+      ${Object.entries(CALENDAR_LEVEL_FILTERS).map(([id, item]) => `<button class="filter-chip ${studentCalendarFilter === id ? 'is-active' : ''}" type="button" aria-pressed="${studentCalendarFilter === id}" data-calendar-filter="${escapeHtml(id)}">${escapeHtml(item.label)}</button>`).join('')}
     </div>
 
     <div class="calendar-agenda-container" aria-live="polite">
@@ -3835,6 +3895,8 @@ function renderTeacherHome() {
       </div>
     </section>
     ${birthdayPromptCard()}
+    ${feedbackReplyNotice()}
+    ${analyticsNoticeCard()}
     ${missing.length ? `
       <section class="section">
         <div class="section-head"><div><h2>Te falta pasar lista</h2><p>Clases de esta semana sin lista guardada. Puedes pasarla hasta dos semanas después.</p></div></div>
@@ -3847,6 +3909,7 @@ function renderTeacherHome() {
     ${own.length ? teacherPaymentsSection(own) : ''}
     ${MUSIC_ENABLED ? teacherMusicSection() : ''}
     <div class="journey-actions" role="group" aria-label="Videos">${teacherVideosCard()}</div>
+    ${feedbackCard()}
   `;
 }
 
@@ -4247,7 +4310,9 @@ function renderAdminHome() {
       <div class="admin-intro-meta"><div><strong>${escapeHtml(state.students.length)}</strong><span>alumnos registrados</span></div><div><strong>${escapeHtml(withPlan)}</strong><span>con plan cargado</span></div></div>
     </section>
     ${birthdayPromptCard()}
+    ${analyticsNoticeCard()}
     ${monthOpenNotice()}
+    ${adminFeedbackNotice()}
     ${withoutPlan > 0 ? `
     <section class="section">
       <article class="surface-card admin-notice">
@@ -4655,7 +4720,11 @@ async function saveAcademyDataRow(studentId, { reload = true } = {}) {
   academyDataSaving.add(studentId);
   refreshAcademyDataRow(studentId);
   try {
-    await saveStudentAcademyData(academyDataPayload(student));
+    const payload = academyDataPayload(student);
+    await saveStudentAcademyData(payload);
+    if (payload.paidPeriods?.length) {
+      track('payment_registered', { source: 'completar_datos', count: payload.paidPeriods.length });
+    }
     academyDataDrafts.delete(studentId);
     academyDataSaved.add(studentId);
     return true;
@@ -4730,6 +4799,7 @@ async function handleStaffSubmit(event) {
   submit.disabled = true;
   try {
     await createRemoteStaff({ firstName: data.firstName.trim(), lastName: data.lastName.trim(), phone: data.phone.trim(), email: data.email.trim(), role: data.role });
+    track('staff_created', { role: data.role });
     await loadRemoteData();
     closeModal();
     showToast('Agregado al equipo', `${data.firstName.trim()} ya se puede asignar a sus clases.`);
@@ -4770,6 +4840,7 @@ async function handleOpenMonth(button) {
   button.textContent = 'Abriendo…';
   try {
     const created = await openMonthMemberships(period, PAYMENT_DUE_DAY);
+    track('month_charges_opened', { period, created: Number(created) || 0 });
     await syncWithSupabase();
     showToast('Cobros abiertos', created === 1 ? 'Se creó 1 mensualidad.' : `Se crearon ${created} mensualidades.`);
   } catch (err) {
@@ -5430,6 +5501,7 @@ async function registerReconcileItems() {
   refreshReconcileResults();
   let ok = 0;
   let failed = 0;
+  let totalAmount = 0;
   for (const item of chosen) {
     try {
       const prepared = preparePaymentRecord({ studentId: item.studentId, period: item.period, amount: item.amount, method: r.source, reference: item.notes });
@@ -5457,12 +5529,14 @@ async function registerReconcileItems() {
       }
       item.result = { ok: true };
       ok += 1;
+      totalAmount += Number(item.amount) || 0;
     } catch (err) {
       item.result = { ok: false, error: isSupabaseConnected ? paymentErrorText(err) : err.message };
       failed += 1;
     }
   }
   r.busy = false;
+  if (ok > 0) track('reconcile_registered', { rows: ok, total_amount: totalAmount });
   if (isSupabaseConnected) {
     try {
       const remotePayments = await fetchRemotePayments(state.students);
@@ -5878,6 +5952,8 @@ function renderGuardianHome() {
       <button class="button" type="button" data-go="carnet">Ver carnés</button>
     </header>
     ${birthdayPromptCard()}
+    ${feedbackReplyNotice()}
+    ${analyticsNoticeCard()}
     <section class="section">
       <div class="section-head"><div><h2>A tu cargo</h2><p>Próxima clase, última asistencia y mensualidad del mes.</p></div><span class="tag">${children.length} alumno${children.length === 1 ? '' : 's'}</span></div>
       <div class="cards-grid">
@@ -5885,6 +5961,7 @@ function renderGuardianHome() {
         ${guardian ? consentCardMarkup(guardian) : ''}
       </div>
     </section>
+    ${feedbackCard()}
   `;
 }
 
@@ -6582,7 +6659,7 @@ function renderValidationPassCard(pass) {
       ` : `
       <div class="pending-admin-actions" style="margin-top:16px">
         <div class="filter-row" style="margin-bottom:16px">
-          <button class="button button--red" type="button" data-modal-open-collect="${escapeHtml(pass.id)}">Registrar cobro de Q ${pass.amount} primero</button>
+          <button class="button button--red" type="button" data-modal-open-collect="${escapeHtml(pass.id)}">Registrar cobro de Q ${escapeHtml(pass.amount)} primero</button>
           <button class="button button--light" type="button" data-retry-validate>Volver</button>
         </div>
 
@@ -6917,6 +6994,8 @@ const renderers = {
   'admin:pagos': renderAdminPayments,
   'admin:conciliar': renderAdminReconcile,
   'admin:datos': renderAdminAcademyData,
+  'admin:comentarios': renderAdminFeedback,
+  'admin:analitica': renderAdminAnalytics,
   'admin:asistencia': () => (CLASS_LIST_ENABLED ? renderAdminAttendance() : attendanceComingSoon()),
   'admin:lista': () => (CLASS_LIST_ENABLED ? renderTeacherAttendance() : attendanceComingSoon()),
   'admin:pases': () => (PASSES_ENABLED ? renderAdminPasses() : passesComingSoon()),
@@ -7059,6 +7138,7 @@ async function handleResetPassword(button) {
   button.textContent = 'Reiniciando…';
   try {
     const password = await resetStudentPassword(student.id);
+    track('password_reset_by_admin');
     result.innerHTML = `Contraseña temporal: <strong style="font-size:1.1rem;letter-spacing:0.08em">${escapeHtml(password)}</strong><br/>Díctasela o envíasela por WhatsApp. Entra con su teléfono y esta contraseña.`;
     result.hidden = false;
     button.textContent = 'Generar otra';
@@ -8084,7 +8164,10 @@ async function handleMyClassesSubmit(event) {
   submitBtn.disabled = true;
   submitBtn.textContent = 'Guardando...';
   try {
-    if (isSupabaseConnected) classIds = await setMyClasses(picked);
+    if (isSupabaseConnected) {
+      classIds = await setMyClasses(picked);
+      track('classes_selected', { count: classIds.length });
+    }
     persistState({
       ...state,
       students: state.students.map((item) => (item.id === student.id ? { ...item, classIds } : item))
@@ -8119,12 +8202,21 @@ async function handleMyContactSubmit(event) {
   submitBtn.disabled = true;
   message.textContent = '';
   try {
+    const nextBirthDate = form.birth_date.value;
+    const nextEmergName = String(form.emergency_contact_name.value || '').trim();
+    const nextEmergPhone = String(form.emergency_contact_phone.value || '').trim();
+    const changedFields = [];
+    if ((authenticatedProfile?.email || '') !== email) changedFields.push('email');
+    if ((authenticatedProfile?.birth_date || '') !== nextBirthDate) changedFields.push('birth_date');
+    if ((authenticatedProfile?.emergency_contact_name || '') !== nextEmergName) changedFields.push('emergency_contact_name');
+    if ((authenticatedProfile?.emergency_contact_phone || '') !== nextEmergPhone) changedFields.push('emergency_contact_phone');
     authenticatedProfile = await updateMyContact({
       email,
-      birth_date: form.birth_date.value,
-      emergency_contact_name: String(form.emergency_contact_name.value || '').trim(),
-      emergency_contact_phone: String(form.emergency_contact_phone.value || '').trim()
+      birth_date: nextBirthDate,
+      emergency_contact_name: nextEmergName,
+      emergency_contact_phone: nextEmergPhone
     });
+    track('contact_updated', { fields: changedFields });
     syncOwnBirthday();
     message.style.color = '';
     message.textContent = 'Listo, tus datos quedaron guardados.';
@@ -8184,6 +8276,49 @@ function birthdayPromptCard() {
     </section>`;
 }
 
+function analyticsNoticeCard() {
+  if (!isSupabaseConnected || DEMO_MODE || studentPreviewId || !authenticatedProfile || authenticatedProfile.analytics_notice_seen_at) return '';
+  const role = authenticatedProfile.role || activeRole;
+  const intro = role === 'teacher' || role === 'admin'
+    ? 'Para mejorar la app, registramos cómo la usas: cuándo entras, qué pantallas abres, qué videos ves y cuánto de cada uno, qué buscas, las acciones que haces en la app (por ejemplo pasar lista o registrar un pago, con su monto), desde qué tipo de dispositivo entras y los errores que te salgan.'
+    : role === 'guardian'
+      ? 'Para mejorar la app, registramos cómo la usas: cuándo entras, qué pantallas abres, qué videos ves y cuánto de cada uno, qué pasos repasas, qué buscas en los videos, desde qué tipo de dispositivo entras y los errores que te salgan.'
+      : 'Para mejorar la app y las clases, registramos cómo la usas: cuándo entras, qué pantallas abres, qué videos ves y cuánto de cada uno, qué pasos repasas, qué buscas en los videos, desde qué tipo de dispositivo entras y los errores que te salgan.';
+  return `
+    <section class="section analytics-notice-section">
+      <article class="surface-card birthday-prompt analytics-notice">
+        <p class="eyebrow">Privacidad</p>
+        <h2>Cómo usamos tus datos en la app</h2>
+        <p class="payment-meta">${escapeHtml(intro)} Lo ve solo la administración de In Motion; no lo vendemos ni lo compartimos con nadie, y no usamos herramientas de terceros. Se guarda unos 13 meses y después se borra.</p>
+        <p class="payment-meta">Si prefieres que no registremos tu uso, puedes apagarlo cuando quieras en «Mis datos y contraseña».</p>
+        <div class="form-actions analytics-notice-actions">
+          <button class="button button--red button--small" type="button" data-analytics-notice="accept">Entendido</button>
+          <button class="button button--light button--small" type="button" data-analytics-notice="opt-out">No registrar mi uso</button>
+        </div>
+      </article>
+    </section>`;
+}
+
+async function handleAnalyticsNoticeAction(action, button) {
+  const container = button.closest('.analytics-notice');
+  const buttons = container ? [...container.querySelectorAll('button')] : [button];
+  buttons.forEach((btn) => { btn.disabled = true; });
+  try {
+    if (action === 'opt-out') {
+      authenticatedProfile = await setMyAnalyticsPrefs({ noticeSeen: true, optOut: true });
+      await stopAnalytics({ logout: false });
+      renderApp();
+      showToast('Listo: ya no registramos tu uso.', '');
+    } else {
+      authenticatedProfile = await setMyAnalyticsPrefs({ noticeSeen: true });
+      renderApp();
+    }
+  } catch (err) {
+    buttons.forEach((btn) => { btn.disabled = false; });
+    showToast('No se guardó', friendlyError(err));
+  }
+}
+
 // Lleva el cumpleaños recién guardado a las listas que ya están en pantalla.
 function syncOwnBirthday() {
   const profileId = authenticatedProfile?.id;
@@ -8216,6 +8351,7 @@ async function handleBirthdayPromptSubmit(event) {
   message.textContent = '';
   try {
     authenticatedProfile = await updateMyContact({ birth_date: value });
+    track('birthday_saved', { from: 'tarjeta' });
   } catch (err) {
     submitBtn.disabled = false;
     submitBtn.textContent = 'Guardar cumpleaños';
@@ -8295,6 +8431,7 @@ async function handleChangePassword(event) {
   message.textContent = '';
   try {
     authenticatedUser = await updatePassword(password) || authenticatedUser;
+    track('password_changed', { first_time: false });
     form.reset();
     message.style.color = '';
     message.textContent = 'Listo. Usa tu nueva contraseña la próxima vez que ingreses.';
@@ -8362,6 +8499,14 @@ function openProfile() {
             <button class="button button--light" type="submit">Guardar mis datos</button>
           </div>
         </form>
+        ${activeRole !== 'admin' && FEEDBACK_ENABLED ? '<p class="payment-meta feedback-profile-cta" style="margin-top:16px">¿Algo que quieras decirle a la academia? <button class="text-button" type="button" data-open-feedback>Enviar un comentario</button></p>' : ''}
+        <section class="surface-card analytics-privacy-box" style="margin-top:18px">
+          <p class="eyebrow">Privacidad</p>
+          <label class="analytics-toggle">
+            <input type="checkbox" id="analyticsOptInToggle" ${authenticatedProfile.analytics_opt_out ? '' : 'checked'} />
+            <span><strong>Registrar cómo uso la app</strong><small>Nos ayuda a mejorar la app. Solo lo ve la administración de In Motion.</small></span>
+          </label>
+        </section>
         <form id="changePasswordForm" class="modal-form" style="margin-top:18px">
           <p class="eyebrow">Cambiar contraseña</p>
           <label class="field">
@@ -8385,6 +8530,22 @@ function openProfile() {
       await handleSignOut();
     });
     document.querySelector('#changePasswordForm')?.addEventListener('submit', handleChangePassword);
+    document.querySelector('#analyticsOptInToggle')?.addEventListener('change', async (event) => {
+      const toggle = event.currentTarget;
+      const optedIn = toggle.checked;
+      toggle.disabled = true;
+      try {
+        authenticatedProfile = await setMyAnalyticsPrefs({ optOut: !optedIn });
+        if (!optedIn) await stopAnalytics({ logout: false });
+        else startAnalytics({ uid: authenticatedUser?.id, role: activeRole, silent: true });
+        showToast('Guardado.', '');
+      } catch (err) {
+        toggle.checked = !optedIn;
+        showToast('No se guardó', friendlyError(err));
+      } finally {
+        toggle.disabled = false;
+      }
+    });
     return;
   }
 
@@ -8577,6 +8738,10 @@ function openWhatsAppAttendanceModal(studentId) {
 
 function handleModalClick(event) {
   if (event.target.closest('#confirmWebMcp')) return resolveWebMcp(true);
+  if (event.target.closest('[data-open-feedback]')) return openFeedbackModal();
+  if (event.target.closest('[data-clear-rating]')) return clearFeedbackRating();
+  const clearReplyBtn = event.target.closest('[data-feedback-clear-reply]');
+  if (clearReplyBtn) return handleFeedbackClearReply(clearReplyBtn);
   const randomizeMoodBtn = event.target.closest('[data-randomize-mood]');
   if (randomizeMoodBtn) {
     const pool = MUSIC_MOODS.filter((m) => m.id !== currentSelectedMoodId);
@@ -8672,6 +8837,8 @@ function handleModalSubmit(event) {
   if (event.target.id === 'authPendingAttendanceForm') handleAuthPendingAttendanceSubmit(event);
   if (event.target.id === 'collectPassPaymentForm') handleCollectPassPaymentSubmit(event);
   if (event.target.id === 'cancelPassForm') handleCancelPassSubmit(event);
+  if (event.target.id === 'feedbackForm') handleFeedbackSubmit(event);
+  if (event.target.id === 'feedbackReplyForm') handleFeedbackReplySubmit(event);
 }
 
 function handleModalInput(event) {
@@ -8680,6 +8847,10 @@ function handleModalInput(event) {
     if (submitBtn) {
       submitBtn.disabled = event.target.value.trim() !== 'ELIMINAR';
     }
+  }
+  if (event.target.closest('#feedbackForm') && event.target.name === 'message') {
+    const counter = elements.modalLayer.querySelector('#feedbackCharCount');
+    if (counter) counter.textContent = `${event.target.value.length} / 1000`;
   }
 }
 
@@ -8924,9 +9095,10 @@ async function handleExtraPaymentSubmit(form, data) {
         idempotencyKey: record.id
       });
       if (result.recordedAt) {
-        record.paidAt = result.recordedAt.slice(0, 10);
+        record.paidAt = guatemalaDateStr(result.recordedAt);
         record.date = formatShortDateLocal(result.recordedAt);
       }
+      track('payment_registered', { source: 'registrar', concept, method, amount: record.amount });
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Guardar pago';
@@ -8987,6 +9159,7 @@ async function handlePaymentSubmit(event) {
 
   const { student, abono } = prepared;
 
+  let isDuplicatePayment = false;
   // Si está conectado a Supabase, la confirmación remota es obligatoria antes de guardar
   if (isSupabaseConnected) {
     // Un abono por intento: reintentar el mismo envío (misma clave) no lo duplica,
@@ -9022,6 +9195,7 @@ async function handlePaymentSubmit(event) {
       abono.paidAt = dayKey(confirmedDate);
       abono.date = shortDate(confirmedDate);
       abono.key = form.dataset.attemptKey;
+      isDuplicatePayment = Boolean(serverResult.isDuplicate);
 
       if (serverResult.isDuplicate) {
         showToast('Pago ya confirmado', `Este pago de ${student.name} ya estaba guardado (${abono.date}). No se registró dos veces.`);
@@ -9050,8 +9224,11 @@ async function handlePaymentSubmit(event) {
     console.warn('[In Motion] Pago confirmado en servidor pero falló persistencia/render:', error.message);
     state.payments = [record, ...state.payments.filter((item) => !(item.studentId === record.studentId && item.period === record.period))];
   }
-  closeModal();
   const balance = balanceOf(record);
+  if (isSupabaseConnected && !isDuplicatePayment) {
+    track('payment_registered', { source: 'registrar', concept: 'mensualidad', method: abono.method, amount: abono.amount, partial: balance > 0 });
+  }
+  closeModal();
   showToast(balance ? 'Abono guardado' : 'Pago guardado', balance
     ? `${student.name} · Q ${formatAmount(abono.amount)} · ${abono.method}. Saldo de ${record.month}: Q ${formatAmount(balance)}.`
     : `${student.name} · Q ${formatAmount(abono.amount)} · ${abono.method}. ${record.month} queda pagado.`);
@@ -9133,6 +9310,7 @@ async function handleStudentSubmit(event) {
         notes: student.notes
       });
       remoteConfirmed = true;
+      track('student_created', { plan: student.plan, level: student.level });
     } catch (err) {
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -9369,6 +9547,8 @@ async function handleAttendanceSubmit(event) {
         scopeStudentCards: scope,
         method: 'manual_list'
       });
+      const daysAgo = Math.max(0, Math.round((parseDayKey(dayKey(TODAY)) - parseDayKey(sessionDate)) / 86400000));
+      track('attendance_saved', { class_id: classId, present: studentIds.length, total: scope.length, days_ago: daysAgo });
     } catch (error) {
       showToast('No se guardó la lista', friendlyError(error));
       return;
@@ -9490,12 +9670,30 @@ function handleContentClick(event) {
   if (find('[data-end-preview]')) return endStudentPreview();
   const previewBtn = find('[data-preview-student]');
   if (previewBtn) return startStudentPreview(previewBtn.dataset.previewStudent);
-  if (studentPreviewId && find('[data-open-my-data], [data-open-scan], [data-student-payment], [data-register-for], [data-open-payment], [data-open-music-modal], [data-toggle-music-status], [data-toggle-music-like]')) {
+  if (studentPreviewId && find('[data-open-my-data], [data-open-scan], [data-student-payment], [data-register-for], [data-open-payment], [data-open-music-modal], [data-toggle-music-status], [data-toggle-music-like], [data-open-feedback], [data-open-my-feedback]')) {
     return showToast('Vista de alumno', 'Aquí el alumno podría usar este botón. En la vista previa no se abre para no tocar datos reales.');
   }
 
   if (find('[data-open-my-classes]')) return openMyClassesModal();
   if (find('[data-open-my-data]')) return openProfile();
+  if (find('[data-open-feedback]')) return openFeedbackModal();
+  if (find('[data-open-my-feedback]')) return openMyFeedbackModal();
+  const feedbackStatusBtn = find('[data-feedback-status]');
+  if (feedbackStatusBtn) {
+    feedbackFilter.status = feedbackStatusBtn.dataset.feedbackStatus || null;
+    feedbackLimit = 50;
+    feedbackInboxAt = 0;
+    return loadFeedbackInbox();
+  }
+  const feedbackSetBtn = find('[data-feedback-set]');
+  if (feedbackSetBtn) return handleFeedbackStatusChange(feedbackSetBtn);
+  const feedbackReplyBtn = find('[data-feedback-reply]');
+  if (feedbackReplyBtn) return openFeedbackReplyModal(feedbackReplyBtn.dataset.feedbackId);
+  if (find('[data-feedback-more]')) {
+    feedbackLimit += 50;
+    feedbackInboxAt = 0;
+    return loadFeedbackInbox();
+  }
 
   const scheduleClassBtn = find('[data-toggle-schedule-class]');
   if (scheduleClassBtn) {
@@ -9572,6 +9770,11 @@ function handleContentClick(event) {
   if (find('[data-open-student]')) return openNewStudentModal();
   if (find('[data-student-payment]')) return openStudentPayment();
 
+  const analyticsNoticeBtn = find('[data-analytics-notice]');
+  if (analyticsNoticeBtn) {
+    return handleAnalyticsNoticeAction(analyticsNoticeBtn.dataset.analyticsNotice, analyticsNoticeBtn);
+  }
+
   const toggleMusicStatusBtn = find('[data-toggle-music-status]');
   if (toggleMusicStatusBtn) {
     const id = toggleMusicStatusBtn.dataset.toggleMusicStatus;
@@ -9580,7 +9783,7 @@ function handleContentClick(event) {
       const nextStatus = item.status === 'accepted' ? 'pending' : 'accepted';
       if (isSupabaseConnected) {
         reviewSongRequest(id, nextStatus, item.liked)
-          .then(() => { item.status = nextStatus; renderAndFocus(); })
+          .then(() => { item.status = nextStatus; track('song_reviewed', { status: nextStatus, liked: Boolean(item.liked) }); renderAndFocus(); })
           .catch((err) => showToast('No se guardó', friendlyError(err)));
         return;
       }
@@ -9602,7 +9805,7 @@ function handleContentClick(event) {
     if (item) {
       if (isSupabaseConnected) {
         reviewSongRequest(id, item.status, !item.liked)
-          .then(() => { item.liked = !item.liked; renderAndFocus(); })
+          .then(() => { item.liked = !item.liked; track('song_reviewed', { status: item.status, liked: Boolean(item.liked) }); renderAndFocus(); })
           .catch((err) => showToast('No se guardó', friendlyError(err)));
         return;
       }
@@ -9815,6 +10018,12 @@ elements.content.addEventListener('change', (event) => {
     updatePassViews();
     return;
   }
+  if (event.target.matches('[data-feedback-topic]')) {
+    feedbackFilter.topic = event.target.value || null;
+    feedbackLimit = 50;
+    feedbackInboxAt = 0;
+    return loadFeedbackInbox();
+  }
   if (event.target.matches('select[data-dd-field]')) return handleAcademyDataChange(event.target);
   if (event.target.matches('#reconcileForm input[type="file"]')) return handleReconcileFile(event.target);
   if (event.target.matches('#reconcileForm select, [data-reconcile-map], [data-reconcile-student], [data-reconcile-period], [data-reconcile-include]')) return handleReconcileChange(event.target);
@@ -9841,6 +10050,11 @@ elements.modalLayer.addEventListener('input', handleModalInput);
 elements.modalLayer.addEventListener('change', (event) => {
   if (event.target.closest('#paymentForm') && ['studentId', 'period', 'concept', 'promo'].includes(event.target.name)) updatePaymentForm();
   if (event.target.closest('#createPassForm')) updateCreatePassForm();
+  if (event.target.closest('#feedbackForm') && event.target.name === 'topic') {
+    updateFeedbackClassField(event.target.closest('#feedbackForm'));
+    const feedbackMsg = elements.modalLayer.querySelector('#feedbackMessage');
+    if (feedbackMsg) feedbackMsg.textContent = '';
+  }
 });
 // El monto se escribe a mano: el aviso de saldo se actualiza mientras se teclea.
 elements.modalLayer.addEventListener('input', (event) => {
@@ -9959,6 +10173,7 @@ if (recoveryReport) {
 }
 
 async function handleSignOut() {
+  await stopAnalytics();
   studentPreviewId = null;
   setReadOnlyPreview(false);
   hideNewPasswordStep();
@@ -9996,7 +10211,7 @@ function rememberRoleForCatalog(role) {
 
 // Aplica una sesión recién iniciada o restaurada. En modo login una cuenta sin rol
 // válido no entra: mostrarle el portal de alumno por defecto sería darle otra vista.
-async function applyAuthenticatedSession(res) {
+async function applyAuthenticatedSession(res, { restored = false } = {}) {
   const role = res.profile?.role;
   if (!DEMO_MODE && !roleConfig[role]) {
     await signOut();
@@ -10010,6 +10225,7 @@ async function applyAuthenticatedSession(res) {
   rememberRoleForCatalog(role);
   state = loadState();
   await syncWithSupabase();
+  if (!DEMO_MODE) startAnalytics({ uid: res.user?.id, role: activeRole, optOut: Boolean(res.profile?.analytics_opt_out), restored });
 }
 
 function loginErrorMessage(err) {
@@ -10044,6 +10260,7 @@ async function handleAccessLogin(event) {
   try {
     const res = await signInWithPassword(email, password);
     await applyAuthenticatedSession(res);
+    track('login', { method: loginId.includes('@') ? 'email' : 'phone', failed_attempts_before: takeFailedLogins() });
     form.reset();
     if (mustChangePassword(res.user, res.profile)) {
       showNewPasswordStep(res.profile?.first_name, password);
@@ -10052,6 +10269,7 @@ async function handleAccessLogin(event) {
     enterDemo(activeRole, 'inicio');
     showToast('Sesión iniciada', `Hola, ${res.profile?.first_name || loginId}.`);
   } catch (err) {
+    noteFailedLogin();
     errEl.textContent = loginErrorMessage(err);
     form.password.focus();
   } finally {
@@ -10112,6 +10330,7 @@ async function handleNewPassword(event) {
   submitBtn.disabled = true;
   try {
     authenticatedUser = await updatePassword(password) || authenticatedUser;
+    track('password_changed', { first_time: true });
     hideNewPasswordStep();
     enterDemo(activeRole, 'inicio');
     showToast('Contraseña guardada', 'Desde ahora ingresa con tu teléfono y esta contraseña.');
@@ -10196,6 +10415,9 @@ function openAuthModal() {
       try {
         const res = await signInWithPassword(email, password);
         await applyAuthenticatedSession(res);
+        if (!DEMO_MODE) {
+          track('login', { method: String(email || '').includes('@') ? 'email' : 'phone', failed_attempts_before: takeFailedLogins() });
+        }
         closeModal();
         showToast('Sesión iniciada', `Conectado como ${res.profile?.first_name || email} · Rol: ${activeRole}`);
         renderAndFocus();
@@ -10271,6 +10493,20 @@ async function loadRemoteData() {
   const songs = ['student', 'teacher'].includes(activeRole) ? await fetchSongRequests(activeRole) : null;
   MUSIC_ENABLED = Array.isArray(songs);
   if (songs) state.musicSuggestions = songs.map(decorateSongRequest);
+
+  // 7. Comentarios: se encienden solo si la base ya tiene la tabla (migración 018).
+  if (activeRole === 'admin') {
+    try {
+      feedbackCounts = (await fetchFeedbackInbox({ limit: 0 }))?.counts || null;
+    } catch {
+      feedbackCounts = null;
+    }
+    FEEDBACK_ENABLED = Boolean(feedbackCounts);
+  } else {
+    const mine = await fetchMyFeedback();
+    FEEDBACK_ENABLED = Array.isArray(mine);
+    myFeedback = mine || [];
+  }
 }
 
 // Completa una canción de la base con lo que pinta la tarjeta: clase, maestro y etiqueta.
@@ -10298,7 +10534,6 @@ async function syncWithSupabase() {
     if (!elements.app.classList.contains('is-hidden')) {
       renderApp();
     }
-    console.log('[In Motion] Base de datos Supabase sincronizada con éxito');
   } catch (err) {
     supabaseSyncError = err.message;
     console.warn('[In Motion] No se pudo sincronizar con Supabase:', err.message);
@@ -10316,7 +10551,7 @@ async function initSessionAndBoot() {
   try {
     const authSession = await restoreSession();
     if (authSession && authSession.profile) {
-      await applyAuthenticatedSession(authSession);
+      await applyAuthenticatedSession(authSession, { restored: true });
       if (!DEMO_MODE && mustChangePassword(authSession.user, authSession.profile)) {
         window.setTimeout(() => showNewPasswordStep(authSession.profile?.first_name), Math.max(0, INTRO_DONE_AT - performance.now()));
       } else if (!DEMO_MODE) enterAuthenticatedApp();
@@ -10340,5 +10575,1566 @@ window.inmotionAuth = {
   getAuthenticatedProfile,
   clearLocalAuthCache
 };
+
+// ==============================================================================
+// USO DE LA APP (ANALÍTICA PROPIA, migración 017 - solo administración)
+// ==============================================================================
+const ANALYTICS_EVENT_LABELS = {
+  app_open: 'Abrió la app',
+  login: 'Inició sesión',
+  password_changed: 'Cambió contraseña',
+  logout: 'Cerró sesión',
+  screen_view: 'Abrió una pantalla',
+  videos_link_click: 'Tocó enlace a videos',
+  promo_shown: 'Vio anuncio',
+  promo_click: 'Tocó anuncio',
+  birthday_saved: 'Guardó cumpleaños',
+  contact_updated: 'Actualizó sus datos',
+  classes_selected: 'Eligió sus clases',
+  song_requested: 'Pidió una canción',
+  song_reviewed: 'Revisó una canción',
+  attendance_saved: 'Guardó una lista',
+  payment_registered: 'Registró un pago',
+  reconcile_registered: 'Concilió pagos',
+  month_charges_opened: 'Abrió cobros del mes',
+  student_created: 'Creó un alumno',
+  staff_created: 'Agregó al equipo',
+  password_reset_by_admin: 'Reinició una contraseña',
+  student_preview_started: 'Abrió vista de alumno',
+  analytics_viewed: 'Abrió Uso de la app',
+  pwa_installed: 'Instaló la app',
+  app_error: 'Error en la app',
+  catalog_search: 'Buscó en videos',
+  catalog_filter: 'Filtró videos',
+  catalog_tab: 'Cambió pestaña de videos',
+  upload_panel_opened: 'Abrió gestión de videos',
+  video_open: 'Abrió un video',
+  video_play: 'Reprodujo un video',
+  video_progress: 'Avanzó en un video',
+  video_complete: 'Terminó un video',
+  video_close: 'Cerró un video',
+  step_jump: 'Saltó a un paso',
+  video_speed: 'Cambió velocidad',
+  video_mirror: 'Usó modo espejo',
+  video_ab_loop: 'Activó bucle A-B',
+  video_saved: 'Guardó un video'
+};
+
+const ANALYTICS_PORTAL_LABELS = {
+  student: 'Alumno',
+  teacher: 'Maestro',
+  admin: 'Administración',
+  guardian: 'Encargado'
+};
+
+const ANALYTICS_ROUTE_LABELS = (() => {
+  const map = {
+    catalogo: 'Videos',
+    'admin:conciliar': 'Administración · Conciliar listados',
+    'admin:lista': 'Administración · Pasar lista'
+  };
+  for (const [role, cfg] of Object.entries(roleConfig)) {
+    const portal = ANALYTICS_PORTAL_LABELS[role] || cfg.label || role;
+    for (const [route, label] of cfg.routes || []) {
+      map[`${role}:${route}`] = `${portal} · ${label}`;
+    }
+  }
+  return map;
+})();
+
+const ANALYTICS_CACHE_TTL_MS = 60 * 1000;
+const analyticsCache = new Map();
+const analyticsUi = {
+  range: '30d',
+  role: 'student',
+  level: 'all',
+  peopleSearch: '',
+  onlyNeverUsed: false,
+  data: null,
+  requestSeq: 0
+};
+
+function analyticsEventLabel(name) {
+  return ANALYTICS_EVENT_LABELS[name] || name || '—';
+}
+
+function analyticsRouteLabel(route) {
+  if (!route) return '—';
+  return ANALYTICS_ROUTE_LABELS[route] || route;
+}
+
+function analyticsRoleLabel(role) {
+  return ANALYTICS_PORTAL_LABELS[role] || role || '—';
+}
+
+function analyticsShiftDate(ymd, deltaDays) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function analyticsDateBounds(range) {
+  const to = guatemalaDateStr();
+  if (range === 'today') return { from: to, to, days: 1 };
+  if (range === '7d') return { from: analyticsShiftDate(to, -6), to, days: 7 };
+  if (range === '90d') return { from: analyticsShiftDate(to, -89), to, days: 90 };
+  if (range === 'ytd') {
+    const from = `${to.slice(0, 4)}-01-01`;
+    const diff = Math.max(1, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1);
+    return { from, to, days: diff };
+  }
+  return { from: analyticsShiftDate(to, -29), to, days: 30 };
+}
+
+function analyticsLevelsList() {
+  const set = new Set();
+  for (const s of state.students || []) {
+    if (s.level && String(s.level).trim()) set.add(String(s.level).trim());
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+function analyticsFormatDuration(seconds) {
+  const s = Math.round(Number(seconds) || 0);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m} min ${rem} s` : `${m} min`;
+}
+
+function analyticsFormatRelative(isoOrYmd) {
+  if (!isoOrYmd) return 'nunca';
+  const todayStr = guatemalaDateStr();
+  const targetStr = guatemalaDateStr(isoOrYmd);
+  const diffDays = Math.round((Date.parse(`${todayStr}T00:00:00Z`) - Date.parse(`${targetStr}T00:00:00Z`)) / 86400000);
+  if (diffDays <= 0) return 'hoy';
+  if (diffDays === 1) return 'ayer';
+  if (diffDays < 30) return `hace ${diffDays} días`;
+  return formatShortDate(isoOrYmd);
+}
+
+function analyticsFormatCohort(ymd) {
+  if (!ymd) return '—';
+  // Sin año: «Semana del 23 nov».
+  const [, m, d] = String(ymd).slice(0, 10).split('-').map(Number);
+  const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  if (!m || !d) return '—';
+  return `Semana del ${d} ${months[m - 1]}`;
+}
+
+function analyticsFormatTimeGT(iso) {
+  if (!iso) return '—';
+  try {
+    return new Intl.DateTimeFormat('es-GT', {
+      timeZone: 'America/Guatemala',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date(iso));
+  } catch {
+    return String(iso).slice(11, 16);
+  }
+}
+
+function analyticsFormatNum(value, decimals = 0) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return decimals > 0 ? n.toFixed(decimals) : Math.round(n).toLocaleString('es-GT');
+}
+
+function analyticsEmpty(text = 'Todavía no hay datos en este rango.') {
+  return `<div class="empty-state analytics-empty">${escapeHtml(text)}</div>`;
+}
+
+function analyticsErrorText(err) {
+  const msg = String(err?.message || '');
+  if (err?.status === 404 || /Could not find the function|404|PGRST202/i.test(msg)) {
+    return 'Falta ejecutar la migración 017 en Supabase.';
+  }
+  if (/statement timeout|canceling statement|57014|timeout/i.test(msg)) {
+    return 'El rango es muy grande, prueba con uno más corto.';
+  }
+  return friendlyError(err, 'No se pudo cargar la analítica de uso.');
+}
+
+function renderAdminAnalytics() {
+  if (!isSupabaseConnected || DEMO_MODE) {
+    return `
+      <header class="page-heading">
+        <div>
+          <p class="eyebrow">Administración</p>
+          <h1>Uso de la app</h1>
+          <p>Actividad de alumnos, maestros y equipo en la app y en el catálogo de videos.</p>
+        </div>
+      </header>
+      <div class="empty-state"><strong>Sin datos en demostración</strong>La analítica de uso solo funciona con datos reales.</div>
+    `;
+  }
+
+  const levels = analyticsLevelsList();
+  if (analyticsUi.role !== 'student') analyticsUi.level = 'all';
+  else if (analyticsUi.level !== 'all' && !levels.includes(analyticsUi.level)) analyticsUi.level = 'all';
+
+  queueMicrotask(() => loadAnalytics());
+
+  return `
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Administración</p>
+        <h1>Uso de la app</h1>
+        <p>Cómo se usan la app y los videos, separado por rol y nivel. Datos propios en Supabase.</p>
+      </div>
+    </header>
+    <section class="section analytics-filters-section">
+      <div class="analytics-filters" id="analyticsFilters">
+        <label class="field">
+          <span>Rango</span>
+          <select class="input" id="analyticsRangeFilter">
+            <option value="today" ${analyticsUi.range === 'today' ? 'selected' : ''}>Hoy</option>
+            <option value="7d" ${analyticsUi.range === '7d' ? 'selected' : ''}>7 días</option>
+            <option value="30d" ${analyticsUi.range === '30d' ? 'selected' : ''}>30 días</option>
+            <option value="90d" ${analyticsUi.range === '90d' ? 'selected' : ''}>90 días</option>
+            <option value="ytd" ${analyticsUi.range === 'ytd' ? 'selected' : ''}>Este año</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Rol</span>
+          <select class="input" id="analyticsRoleFilter">
+            <option value="all" ${analyticsUi.role === 'all' ? 'selected' : ''}>Todos</option>
+            <option value="student" ${analyticsUi.role === 'student' ? 'selected' : ''}>Alumnos</option>
+            <option value="teacher" ${analyticsUi.role === 'teacher' ? 'selected' : ''}>Maestros</option>
+            <option value="admin" ${analyticsUi.role === 'admin' ? 'selected' : ''}>Administración</option>
+            <option value="guardian" ${analyticsUi.role === 'guardian' ? 'selected' : ''}>Encargados</option>
+          </select>
+        </label>
+        ${analyticsUi.role === 'student' ? `
+        <label class="field">
+          <span>Nivel</span>
+          <select class="input" id="analyticsLevelFilter">
+            <option value="all" ${analyticsUi.level === 'all' ? 'selected' : ''}>Todos</option>
+            ${levels.map((lvl) => `<option value="${escapeHtml(lvl)}" ${analyticsUi.level === lvl ? 'selected' : ''}>${escapeHtml(lvl)}</option>`).join('')}
+          </select>
+        </label>` : ''}
+        <div class="analytics-filters-action">
+          <button class="button button--light button--small" type="button" id="analyticsRefreshBtn">Actualizar</button>
+        </div>
+      </div>
+    </section>
+    <div id="analyticsBody" class="analytics-body">
+      <div class="empty-state">Cargando…</div>
+    </div>
+  `;
+}
+
+async function loadAnalytics({ force = false } = {}) {
+  if (!isSupabaseConnected || DEMO_MODE || activeRole !== 'admin' || activeRoute !== 'analitica') return;
+  const body = document.querySelector('#analyticsBody');
+  if (!body) return;
+
+  bindAnalyticsFilterControls();
+
+  const { from, to, days } = analyticsDateBounds(analyticsUi.range);
+  const roles = analyticsUi.role === 'all' ? null : [analyticsUi.role];
+  const level = analyticsUi.role === 'student' && analyticsUi.level !== 'all' ? analyticsUi.level : null;
+  const cacheKey = `${from}|${to}|${analyticsUi.role}|${level || 'all'}`;
+  const cached = !force ? analyticsCache.get(cacheKey) : null;
+  // Se cuenta antes de usar la caché: así una respuesta lenta de otro filtro ya no pinta encima.
+  const seq = ++analyticsUi.requestSeq;
+
+  if (cached && Date.now() - cached.at < ANALYTICS_CACHE_TTL_MS) {
+    analyticsUi.data = cached.data;
+    paintAnalyticsBody(body, cached.data);
+    return;
+  }
+
+  body.innerHTML = '<div class="empty-state">Cargando…</div>';
+
+  try {
+    const data = await fetchAnalyticsDashboard({ from, to, roles, level });
+    if (seq !== analyticsUi.requestSeq) return;
+    analyticsCache.set(cacheKey, { at: Date.now(), data });
+    analyticsUi.data = data;
+    track('analytics_viewed', { days });
+    const currentBody = document.querySelector('#analyticsBody');
+    if (currentBody) paintAnalyticsBody(currentBody, data);
+  } catch (err) {
+    if (seq !== analyticsUi.requestSeq) return;
+    const currentBody = document.querySelector('#analyticsBody');
+    if (currentBody) {
+      currentBody.innerHTML = `<div class="empty-state analytics-error"><strong>No se pudo cargar</strong>${escapeHtml(analyticsErrorText(err))}</div>`;
+    }
+  }
+}
+
+function bindAnalyticsFilterControls() {
+  const filters = document.querySelector('#analyticsFilters');
+  if (!filters || filters.dataset.bound) return;
+  filters.dataset.bound = '1';
+
+  filters.querySelector('#analyticsRangeFilter')?.addEventListener('change', (e) => {
+    analyticsUi.range = e.currentTarget.value;
+    loadAnalytics();
+  });
+  filters.querySelector('#analyticsRoleFilter')?.addEventListener('change', (e) => {
+    analyticsUi.role = e.currentTarget.value;
+    if (analyticsUi.role !== 'student') analyticsUi.level = 'all';
+    renderApp();
+  });
+  filters.querySelector('#analyticsLevelFilter')?.addEventListener('change', (e) => {
+    analyticsUi.level = e.currentTarget.value;
+    loadAnalytics();
+  });
+  filters.querySelector('#analyticsRefreshBtn')?.addEventListener('click', () => {
+    loadAnalytics({ force: true });
+  });
+}
+
+function paintAnalyticsBody(container, data) {
+  if (!data || typeof data !== 'object') {
+    container.innerHTML = analyticsEmpty();
+    return;
+  }
+  const k = data.kpis || {};
+  const byDay = Array.isArray(data.active_by_day) ? data.active_by_day : [];
+  const byWeek = Array.isArray(data.active_by_week) ? data.active_by_week : [];
+  const funnel = Array.isArray(data.funnel) ? data.funnel : [];
+  const retention = Array.isArray(data.retention) ? data.retention : [];
+  const topScreens = Array.isArray(data.top_screens) ? data.top_screens : [];
+  const features = Array.isArray(data.features) ? data.features : [];
+  const videos = Array.isArray(data.videos) ? data.videos : [];
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  const searches = Array.isArray(data.searches) ? data.searches : [];
+  const byLevel = Array.isArray(data.by_level) ? data.by_level : [];
+  const devices = Array.isArray(data.devices) ? data.devices : [];
+  const heatmap = Array.isArray(data.heatmap) ? data.heatmap : [];
+  const errors = Array.isArray(data.errors) ? data.errors : [];
+  const people = Array.isArray(data.people) ? data.people : [];
+
+  const videoTitleMap = new Map(videos.map((v) => [String(v.video_id), v.title || v.video_id]));
+
+  container.innerHTML = `
+    ${renderAnalyticsKpis(k)}
+    ${renderAnalyticsActiveByDay(byDay)}
+    ${renderAnalyticsActiveByWeek(byWeek)}
+    ${renderAnalyticsFunnel(funnel)}
+    ${renderAnalyticsRetention(retention)}
+    ${renderAnalyticsTopScreens(topScreens)}
+    ${renderAnalyticsFeatures(features)}
+    ${renderAnalyticsVideos(videos)}
+    ${renderAnalyticsSteps(steps, videoTitleMap)}
+    ${renderAnalyticsSearches(searches)}
+    ${renderAnalyticsByLevel(byLevel)}
+    ${renderAnalyticsDevices(devices)}
+    ${renderAnalyticsHeatmap(heatmap)}
+    ${renderAnalyticsErrors(errors)}
+    ${renderAnalyticsPeopleSection(people)}
+  `;
+
+  bindAnalyticsBodyEvents(container, people);
+}
+
+function renderAnalyticsKpis(k) {
+  const neverUsed = Number(k.people_never_used) || 0;
+  const withAccount = Number(k.people_with_account) || 0;
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Resumen</h2><p>Indicadores principales del rango seleccionado.</p></div></div>
+      <div class="analytics-kpi-grid">
+        <article class="surface-card analytics-kpi"><span>Personas activas</span><strong>${escapeHtml(analyticsFormatNum(k.active_users))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Sesiones</span><strong>${escapeHtml(analyticsFormatNum(k.sessions))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Minutos por sesión</span><strong>${escapeHtml(analyticsFormatNum(k.avg_session_minutes, 1))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Activos hoy / 7 días / 30 días</span><strong>${escapeHtml(analyticsFormatNum(k.dau))} / ${escapeHtml(analyticsFormatNum(k.wau))} / ${escapeHtml(analyticsFormatNum(k.mau))}</strong></article>
+        <article class="surface-card analytics-kpi">
+          <span>Con cuenta que nunca entraron</span>
+          <strong>${escapeHtml(analyticsFormatNum(neverUsed))} <small>de ${escapeHtml(analyticsFormatNum(withAccount))}</small></strong>
+          ${neverUsed > 0 ? '<button class="analytics-kpi-link" type="button" data-analytics-filter-never>Ver quiénes son ↓</button>' : ''}
+        </article>
+        <article class="surface-card analytics-kpi"><span>Videos abiertos</span><strong>${escapeHtml(analyticsFormatNum(k.video_opens))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Videos terminados</span><strong>${escapeHtml(analyticsFormatNum(k.video_completes))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Ingresos</span><strong>${escapeHtml(analyticsFormatNum(k.logins))}</strong></article>
+        <article class="surface-card analytics-kpi"><span>Pagos registrados por el equipo</span><strong>${escapeHtml(analyticsFormatNum(k.payments_registered))}</strong></article>
+      </div>
+    </section>
+  `;
+}
+
+function renderAnalyticsActiveByDay(rows) {
+  const maxUsers = Math.max(1, ...rows.map((r) => Number(r.users) || 0));
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Activos por día</h2><p>Personas activas cada día; pasa el cursor o toca una barra para ver sesiones.</p></div></div>
+      ${rows.length ? `
+        <div class="surface-card analytics-chart-scroll">
+          <div class="analytics-bars" role="list">
+            ${rows.map((row) => {
+              const users = Number(row.users) || 0;
+              const sessions = Number(row.sessions) || 0;
+              const pct = Math.max(4, Math.round((users / maxUsers) * 100));
+              const tip = `${formatShortDate(row.day)}: ${users} persona${users === 1 ? '' : 's'} · ${sessions} sesi${sessions === 1 ? 'ón' : 'ones'}`;
+              return `
+                <div class="analytics-bar-col" role="listitem" title="${escapeHtml(tip)}" tabindex="0" aria-label="${escapeHtml(tip)}">
+                  <span class="analytics-bar-val">${escapeHtml(users)}</span>
+                  <div class="analytics-bar-track"><div class="analytics-bar-fill" style="height:${pct}%"></div></div>
+                  <span class="analytics-bar-label">${escapeHtml(formatShortDate(row.day))}</span>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsActiveByWeek(rows) {
+  const weekMap = new Map();
+  for (const r of rows) {
+    const w = r.week || '';
+    if (!weekMap.has(w)) weekMap.set(w, { week: w, student: 0, teacher: 0, admin: 0, guardian: 0, total: 0 });
+    const entry = weekMap.get(w);
+    const val = Number(r.users) || 0;
+    if (entry[r.role] !== undefined) entry[r.role] += val;
+    entry.total += val;
+  }
+  const weeks = [...weekMap.values()].sort((a, b) => a.week.localeCompare(b.week));
+  const maxTotal = Math.max(1, ...weeks.map((w) => w.total));
+  const roleOrder = [
+    ['student', 'Alumno'],
+    ['teacher', 'Maestro'],
+    ['admin', 'Administración'],
+    ['guardian', 'Encargado']
+  ];
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Activos por semana y rol</h2><p>Personas activas cada semana (empieza lunes) separadas por rol.</p></div></div>
+      ${weeks.length ? `
+        <div class="surface-card">
+          <div class="analytics-legend">
+            ${roleOrder.map(([key, label]) => `<span><i class="analytics-dot analytics-dot--${key}"></i>${escapeHtml(label)}</span>`).join('')}
+          </div>
+          <div class="analytics-chart-scroll">
+            <div class="analytics-bars analytics-bars--stacked" role="list">
+              ${weeks.map((w) => {
+                const totalPct = Math.max(6, Math.round((w.total / maxTotal) * 100));
+                const tip = `${formatShortDate(w.week)}: ${roleOrder.map(([k, l]) => `${l} ${w[k]}`).join(' · ')}`;
+                return `
+                  <div class="analytics-bar-col" role="listitem" title="${escapeHtml(tip)}" tabindex="0" aria-label="${escapeHtml(tip)}">
+                    <span class="analytics-bar-val">${escapeHtml(w.total)}</span>
+                    <div class="analytics-bar-track">
+                      <div class="analytics-bar-stack" style="height:${totalPct}%">
+                        ${roleOrder.map(([k]) => (w[k] ? `<div class="analytics-stack-seg analytics-stack-seg--${k}" style="flex:${w[k]}"></div>` : '')).join('')}
+                      </div>
+                    </div>
+                    <span class="analytics-bar-label">${escapeHtml(formatShortDate(w.week))}</span>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsFunnel(rows) {
+  const first = Math.max(1, Number(rows[0]?.users) || 0);
+  const stepNames = {
+    app_open: 'Entra a la app',
+    catalog: 'Abre los videos',
+    video_open: 'Abre un video',
+    video_complete: 'Termina un video'
+  };
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Embudo</h2><p>Recorrido en orden: cada paso cuenta solo si ocurrió después del anterior.</p></div></div>
+      ${rows.length && Number(rows[0]?.users) > 0 ? `
+        <div class="surface-card analytics-funnel">
+          ${rows.map((row, idx) => {
+            const users = Number(row.users) || 0;
+            const pctOfFirst = Math.round((users / first) * 100);
+            const prevUsers = idx > 0 ? Number(rows[idx - 1]?.users) || 0 : users;
+            const dropPct = idx > 0 && prevUsers > 0 ? Math.round(((prevUsers - users) / prevUsers) * 100) : 0;
+            const label = stepNames[row.step] || row.step;
+            return `
+              <div class="analytics-funnel-row">
+                <div class="analytics-funnel-head">
+                  <strong>${idx + 1}. ${escapeHtml(label)}</strong>
+                  <span>${escapeHtml(analyticsFormatNum(users))} (${pctOfFirst}%)${idx > 0 && dropPct > 0 ? ` · <em class="analytics-drop">-${dropPct}%</em>` : ''}</span>
+                </div>
+                <div class="analytics-hbar-track"><div class="analytics-hbar-fill" style="width:${Math.max(users ? 3 : 0, pctOfFirst)}%"></div></div>
+              </div>`;
+          }).join('')}
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsRetention(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Retención semanal</h2><p>Porcentaje de cada cohorte semanal que volvió a entrar en semanas siguientes.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table analytics-retention-table">
+            <thead>
+              <tr>
+                <th scope="col">Cohorte</th>
+                <th scope="col">Personas</th>
+                ${[0, 1, 2, 3, 4, 5, 6, 7].map((w) => `<th scope="col">Semana ${w}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((row) => {
+                const size = Number(row.size) || 0;
+                const weeks = Array.isArray(row.weeks) ? row.weeks : [];
+                return `
+                  <tr>
+                    <td>${escapeHtml(analyticsFormatCohort(row.cohort))}</td>
+                    <td>${escapeHtml(size)}</td>
+                    ${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+                      const val = weeks[i];
+                      if (val == null || size <= 0) return '<td class="analytics-ret-empty"></td>';
+                      const pct = Math.round((Number(val) / size) * 100);
+                      const mix = Math.round(Math.min(85, 8 + pct * 0.72));
+                      const textClass = pct >= 55 ? ' is-strong' : '';
+                      return `<td class="analytics-ret-cell${textClass}" style="background:color-mix(in srgb, var(--red) ${mix}%, transparent)" title="${escapeHtml(`${val} de ${size}`)}">${pct}%</td>`;
+                    }).join('')}
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsTopScreens(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Pantallas más vistas</h2><p>Vistas, personas y tiempo promedio antes del siguiente paso.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Pantalla</th><th scope="col">Vistas</th><th scope="col">Personas</th><th scope="col">Tiempo promedio</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td>${escapeHtml(analyticsRouteLabel(r.route))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.views))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                  <td>${escapeHtml(analyticsFormatDuration(r.avg_seconds))}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsFeatures(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Funciones más usadas</h2><p>Acciones realizadas en la app y el catálogo, separadas por rol.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Función</th><th scope="col">Rol</th><th scope="col">Veces</th><th scope="col">Personas</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td>${escapeHtml(analyticsEventLabel(r.event))}</td>
+                  <td>${escapeHtml(analyticsRoleLabel(r.role))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.count))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsVideos(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Videos</h2><p>Aperturas, finalización, cobertura promedio, pasos vistos y retención por hitos (25 / 50 / 75 / 90%).</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Video</th>
+                <th scope="col">Aperturas</th>
+                <th scope="col">Personas</th>
+                <th scope="col">Terminados</th>
+                <th scope="col">% visto</th>
+                <th scope="col">% de pasos vistos</th>
+                <th scope="col">Minutos vistos</th>
+                <th scope="col">Hitos 25·50·75·90</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((v) => {
+                const opens = Number(v.opens) || 0;
+                const completes = Number(v.completes) || 0;
+                const compPct = opens ? Math.round((completes / opens) * 100) : 0;
+                const maxPct = v.avg_max_pct != null ? `${Math.round(Number(v.avg_max_pct))}%` : '—';
+                const stepsPct = v.avg_steps_seen_pct != null ? `${Math.round(Number(v.avg_steps_seen_pct))}%` : '';
+                const base = Math.max(1, opens, Number(v.p25) || 0);
+                const milestones = [
+                  ['25%', Number(v.p25) || 0],
+                  ['50%', Number(v.p50) || 0],
+                  ['75%', Number(v.p75) || 0],
+                  ['90%', Number(v.p90) || 0]
+                ];
+                return `
+                  <tr>
+                    <td>${escapeHtml(v.title || v.video_id || '—')}</td>
+                    <td>${escapeHtml(analyticsFormatNum(opens))}</td>
+                    <td>${escapeHtml(analyticsFormatNum(v.users))}</td>
+                    <td>${escapeHtml(analyticsFormatNum(completes))} (${compPct}%)</td>
+                    <td>${escapeHtml(maxPct)}</td>
+                    <td>${escapeHtml(stepsPct)}</td>
+                    <td>${escapeHtml(analyticsFormatNum(v.watched_minutes, 1))}</td>
+                    <td>
+                      <div class="analytics-mini-bars" title="${escapeHtml(milestones.map(([l, n]) => `${l}: ${n}`).join(' · '))}">
+                        ${milestones.map(([l, n]) => `<span class="analytics-mini-bar" style="height:${Math.max(10, Math.round((n / base) * 100))}%" aria-label="${escapeHtml(`${l}: ${n}`)}"></span>`).join('')}
+                      </div>
+                    </td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsSteps(rows, videoTitleMap) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Pasos más buscados</h2><p>Pasos a los que más saltaron o pusieron en repetición.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Paso</th><th scope="col">Video</th><th scope="col">Saltos</th><th scope="col">Repeticiones</th><th scope="col">Personas</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td>${escapeHtml(r.step_name || '—')}</td>
+                  <td>${escapeHtml(videoTitleMap.get(String(r.video_id)) || r.video_id || '—')}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.jumps))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.repeats))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+      <p class="payment-meta analytics-note">Además de los saltos, cada video cuenta qué pasos se reprodujeron (columna “% de pasos vistos” en Videos).</p>
+    </section>
+  `;
+}
+
+function renderAnalyticsSearches(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Búsquedas</h2><p>Términos escritos en el buscador del catálogo de videos.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Búsqueda</th><th scope="col">Veces</th><th scope="col">Sin resultados</th><th scope="col">Personas</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => {
+                const zero = Number(r.zero_results) || 0;
+                return `
+                  <tr class="${zero > 0 ? 'analytics-row-zero' : ''}">
+                    <td>
+                      <strong>${escapeHtml(r.query || '—')}</strong>
+                      ${zero > 0 ? '<small class="analytics-zero-note">Nadie encontró nada: ¿falta un video o el paso tiene otro nombre?</small>' : ''}
+                    </td>
+                    <td>${escapeHtml(analyticsFormatNum(r.count))}</td>
+                    <td>${escapeHtml(analyticsFormatNum(zero))}</td>
+                    <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsByLevel(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Por nivel</h2><p>Uso de alumnos agrupado por nivel.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Nivel</th><th scope="col">Personas</th><th scope="col">Sesiones</th><th scope="col">Videos abiertos</th><th scope="col">Videos terminados</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td>${escapeHtml(r.level || 'Sin nivel')}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.sessions))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.video_opens))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.video_completes))}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsDevices(rows) {
+  if (!rows.length) {
+    return `
+      <section class="section">
+        <div class="section-head"><div><h2>Dispositivos</h2><p>Tipo de dispositivo, sistema operativo y app instalada frente a navegador.</p></div></div>
+        ${analyticsEmpty()}
+      </section>
+    `;
+  }
+  const typeTotals = { mobile: 0, tablet: 0, desktop: 0 };
+  const osTotals = { iOS: 0, Android: 0, otros: 0 };
+  const modeTotals = { pwa: 0, browser: 0 };
+  for (const r of rows) {
+    const s = Number(r.sessions) || 0;
+    if (r.device_type === 'mobile') typeTotals.mobile += s;
+    else if (r.device_type === 'tablet') typeTotals.tablet += s;
+    else typeTotals.desktop += s;
+    if (r.os === 'iOS') osTotals.iOS += s;
+    else if (r.os === 'Android') osTotals.Android += s;
+    else osTotals.otros += s;
+    if (r.pwa) modeTotals.pwa += s;
+    else modeTotals.browser += s;
+  }
+  const renderGroup = (title, items) => {
+    const sum = Math.max(1, items.reduce((acc, [, v]) => acc + v, 0));
+    return `
+      <article class="surface-card analytics-device-card">
+        <h3>${escapeHtml(title)}</h3>
+        ${items.map(([label, val]) => {
+          const pct = Math.round((val / sum) * 100);
+          return `
+            <div class="analytics-device-row">
+              <div class="analytics-funnel-head"><span>${escapeHtml(label)}</span><strong>${escapeHtml(analyticsFormatNum(val))} (${pct}%)</strong></div>
+              <div class="analytics-hbar-track"><div class="analytics-hbar-fill" style="width:${Math.max(val ? 3 : 0, pct)}%"></div></div>
+            </div>`;
+        }).join('')}
+      </article>`;
+  };
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Dispositivos</h2><p>Sesiones según dispositivo, sistema operativo y forma de acceso.</p></div></div>
+      <div class="analytics-device-grid">
+        ${renderGroup('Tipo de dispositivo', [['Móvil', typeTotals.mobile], ['Tablet', typeTotals.tablet], ['Computadora', typeTotals.desktop]])}
+        ${renderGroup('Sistema operativo', [['iOS', osTotals.iOS], ['Android', osTotals.Android], ['Otros', osTotals.otros]])}
+        ${renderGroup('Forma de acceso', [['App instalada', modeTotals.pwa], ['Navegador', modeTotals.browser]])}
+      </div>
+    </section>
+  `;
+}
+
+function renderAnalyticsHeatmap(rows) {
+  const days = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+  const grid = new Map();
+  let maxVal = 0;
+  for (const r of rows) {
+    const val = Number(r.sessions) || 0;
+    grid.set(`${r.dow}-${r.hour}`, val);
+    if (val > maxVal) maxVal = val;
+  }
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Horario de uso</h2><p>Sesiones por día y hora de Guatemala (0 a 23 h).</p></div></div>
+      ${rows.length && maxVal > 0 ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="analytics-heatmap">
+            <thead>
+              <tr>
+                <th scope="col">Día</th>
+                ${Array.from({ length: 24 }, (_, h) => `<th scope="col">${h}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${days.map((dayName, idx) => {
+                const dow = idx + 1;
+                return `
+                  <tr>
+                    <th scope="row">${dayName}</th>
+                    ${Array.from({ length: 24 }, (_, h) => {
+                      const val = grid.get(`${dow}-${h}`) || 0;
+                      const mix = val ? Math.round(Math.min(90, 12 + (val / maxVal) * 78)) : 0;
+                      const style = val ? `background:color-mix(in srgb, var(--red) ${mix}%, transparent)` : '';
+                      return `<td style="${style}" title="${escapeHtml(`${dayName} ${String(h).padStart(2, '0')}:00 — ${val} sesi${val === 1 ? 'ón' : 'ones'}`)}">${val || ''}</td>`;
+                    }).join('')}
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function renderAnalyticsErrors(rows) {
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Errores</h2><p>Errores de JavaScript registrados en dispositivos de los usuarios.</p></div></div>
+      ${rows.length ? `
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Mensaje</th><th scope="col">Veces</th><th scope="col">Personas</th><th scope="col">Última vez</th></tr></thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td><code>${escapeHtml(r.message || 'Error')}</code></td>
+                  <td>${escapeHtml(analyticsFormatNum(r.count))}</td>
+                  <td>${escapeHtml(analyticsFormatNum(r.users))}</td>
+                  <td>${escapeHtml(r.last ? formatShortDate(r.last) : '—')}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty('Sin errores en este rango.')}
+    </section>
+  `;
+}
+
+function filterAnalyticsPeople(people) {
+  const q = analyticsUi.peopleSearch.trim().toLowerCase();
+  return [...people]
+    .filter((p) => {
+      if (analyticsUi.onlyNeverUsed && !(p.has_account && !p.last_seen)) return false;
+      if (!q) return true;
+      return `${p.name || ''} ${p.card_number || ''}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => {
+      if (!a.last_seen && !b.last_seen) return (a.name || '').localeCompare(b.name || '', 'es');
+      if (!a.last_seen) return 1;
+      if (!b.last_seen) return -1;
+      return String(b.last_seen).localeCompare(String(a.last_seen));
+    });
+}
+
+function renderAnalyticsPeopleRows(people) {
+  const list = filterAnalyticsPeople(people);
+  if (!list.length) {
+    return `<tr><td colspan="9" class="payment-meta" style="text-align:center;padding:18px">No hay personas que coincidan con el filtro.</td></tr>`;
+  }
+  return list.map((p) => `
+    <tr class="analytics-person-row" data-analytics-person="${escapeHtml(p.id)}" tabindex="0" role="button" aria-label="Ver línea de tiempo de ${escapeHtml(p.name || 'persona')}">
+      <td><strong>${escapeHtml(p.name || 'Sin nombre')}</strong></td>
+      <td>${escapeHtml(analyticsRoleLabel(p.role))}</td>
+      <td>${escapeHtml(p.level || '—')}</td>
+      <td>${escapeHtml(p.card_number || '—')}</td>
+      <td>${escapeHtml(analyticsFormatRelative(p.last_seen))}</td>
+      <td>${escapeHtml(analyticsFormatNum(p.sessions))}</td>
+      <td>${escapeHtml(analyticsFormatNum(p.active_days))}</td>
+      <td>${escapeHtml(analyticsFormatNum(p.video_opens))}</td>
+      <td>${escapeHtml(analyticsFormatNum(p.video_completes))}</td>
+    </tr>`).join('');
+}
+
+function renderAnalyticsPeopleSection(people) {
+  return `
+    <section class="section" id="analyticsPeopleSection">
+      <div class="section-head">
+        <div><h2>Personas</h2><p>Toca una fila para ver su línea de tiempo detallada.</p></div>
+        <span class="tag">${escapeHtml(people.length)}</span>
+      </div>
+      ${people.length ? `
+        <div class="analytics-people-bar">
+          <input class="input" type="search" id="analyticsPeopleSearch" value="${escapeHtml(analyticsUi.peopleSearch)}" placeholder="Buscar por nombre o carné" aria-label="Buscar persona por nombre o carné" />
+          <button class="filter-chip ${analyticsUi.onlyNeverUsed ? 'is-active' : ''}" type="button" id="analyticsNeverUsedToggle" aria-pressed="${analyticsUi.onlyNeverUsed}">Nunca entraron</button>
+        </div>
+        <div class="table-wrap analytics-table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Nombre</th>
+                <th scope="col">Rol</th>
+                <th scope="col">Nivel</th>
+                <th scope="col">Carné</th>
+                <th scope="col">Última vez</th>
+                <th scope="col">Sesiones</th>
+                <th scope="col">Días activos</th>
+                <th scope="col">Videos abiertos</th>
+                <th scope="col">Videos terminados</th>
+              </tr>
+            </thead>
+            <tbody id="analyticsPeopleTbody">
+              ${renderAnalyticsPeopleRows(people)}
+            </tbody>
+          </table>
+        </div>` : analyticsEmpty()}
+    </section>
+  `;
+}
+
+function bindAnalyticsBodyEvents(container, people) {
+  container.querySelector('[data-analytics-filter-never]')?.addEventListener('click', () => {
+    analyticsUi.onlyNeverUsed = true;
+    const toggle = container.querySelector('#analyticsNeverUsedToggle');
+    if (toggle) {
+      toggle.classList.add('is-active');
+      toggle.setAttribute('aria-pressed', 'true');
+    }
+    const tbody = container.querySelector('#analyticsPeopleTbody');
+    if (tbody) tbody.innerHTML = renderAnalyticsPeopleRows(people);
+    container.querySelector('#analyticsPeopleSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  container.querySelector('#analyticsPeopleSearch')?.addEventListener('input', (e) => {
+    analyticsUi.peopleSearch = e.currentTarget.value;
+    const tbody = container.querySelector('#analyticsPeopleTbody');
+    if (tbody) tbody.innerHTML = renderAnalyticsPeopleRows(people);
+  });
+
+  container.querySelector('#analyticsNeverUsedToggle')?.addEventListener('click', (e) => {
+    analyticsUi.onlyNeverUsed = !analyticsUi.onlyNeverUsed;
+    e.currentTarget.classList.toggle('is-active', analyticsUi.onlyNeverUsed);
+    e.currentTarget.setAttribute('aria-pressed', String(analyticsUi.onlyNeverUsed));
+    const tbody = container.querySelector('#analyticsPeopleTbody');
+    if (tbody) tbody.innerHTML = renderAnalyticsPeopleRows(people);
+  });
+
+  const openFromRow = (row) => {
+    const id = row?.dataset?.analyticsPerson;
+    if (!id) return;
+    const person = people.find((p) => String(p.id) === String(id));
+    if (person) openAnalyticsPersonModal(person);
+  };
+
+  container.querySelector('#analyticsPeopleTbody')?.addEventListener('click', (e) => {
+    openFromRow(e.target.closest('[data-analytics-person]'));
+  });
+  container.querySelector('#analyticsPeopleTbody')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const row = e.target.closest('[data-analytics-person]');
+      if (row) {
+        e.preventDefault();
+        openFromRow(row);
+      }
+    }
+  });
+}
+
+function formatAnalyticsPropsSummary(ev) {
+  const p = ev.props || {};
+  const parts = [];
+  if (ev.event === 'screen_view' && ev.route) parts.push(analyticsRouteLabel(ev.route));
+  if (p.title) parts.push(p.title);
+  if (p.step_name) parts.push(`Paso: ${p.step_name}`);
+  if (p.query) parts.push(`«${p.query}»`);
+  if (p.max_pct != null) parts.push(`${Math.round(Number(p.max_pct))}% visto`);
+  else if (p.milestone != null) parts.push(`${p.milestone}%`);
+  if (p.watched_seconds != null) parts.push(analyticsFormatDuration(p.watched_seconds));
+  if (p.amount != null) parts.push(`Q ${formatAmount(p.amount)}`);
+  if (p.concept) parts.push(p.concept);
+  if (p.from) parts.push(p.from);
+  if (p.message) parts.push(p.message);
+  return parts.join(' · ');
+}
+
+async function openAnalyticsPersonModal(person) {
+  const subtitle = [analyticsRoleLabel(person.role), person.level, person.card_number].filter(Boolean).join(' · ');
+  openModal({
+    title: person.name || 'Línea de tiempo',
+    eyebrow: subtitle || 'Uso de la app',
+    body: '<div id="analyticsPersonTimeline" class="analytics-timeline"><p class="payment-meta">Cargando línea de tiempo…</p></div>'
+  });
+
+  try {
+    const events = await fetchAnalyticsPerson(person.id, 300);
+    const target = document.querySelector('#analyticsPersonTimeline');
+    if (!target) return;
+    if (!Array.isArray(events) || !events.length) {
+      target.innerHTML = analyticsEmpty('Todavía no hay actividad registrada para esta persona.');
+      return;
+    }
+    const groups = [];
+    const bySession = new Map();
+    for (const ev of events) {
+      const sid = ev.session_id || 'sin-sesion';
+      if (!bySession.has(sid)) {
+        const g = { sid, date: ev.at ?? ev.occurred_at, items: [] };
+        bySession.set(sid, g);
+        groups.push(g);
+      }
+      bySession.get(sid).items.push(ev);
+    }
+    target.innerHTML = groups.map((g) => `
+      <article class="surface-card analytics-session-group">
+        <p class="eyebrow">Sesión · ${escapeHtml(g.date ? formatShortDate(g.date) : '—')}</p>
+        <ul class="analytics-timeline-list">
+          ${g.items.map((ev) => {
+            const detail = formatAnalyticsPropsSummary(ev);
+            return `
+              <li>
+                <span class="analytics-tl-time">${escapeHtml(analyticsFormatTimeGT(ev.at ?? ev.occurred_at))}</span>
+                <span class="analytics-tl-body"><strong>${escapeHtml(analyticsEventLabel(ev.event))}</strong>${detail ? `<small>${escapeHtml(detail)}</small>` : ''}</span>
+              </li>`;
+          }).join('')}
+        </ul>
+      </article>`).join('');
+  } catch (err) {
+    const target = document.querySelector('#analyticsPersonTimeline');
+    if (target) target.innerHTML = `<div class="empty-state">${escapeHtml(analyticsErrorText(err))}</div>`;
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const link = event.target?.closest?.('a[href^="../index.html"]');
+  if (!link) return;
+  const href = link.getAttribute('href') || '';
+  const from = href.includes('#subir-video') ? 'subir_video'
+    : link.classList.contains('nav-item--videos') ? 'nav'
+    : 'inicio';
+  track('videos_link_click', { from });
+}, true);
+
+// ==============================================================================
+// COMENTARIOS DE ALUMNOS (migración 018)
+// Nunca registrar eventos en analítica (017) ni escribir el texto en console.log.
+// ==============================================================================
+function feedbackUuid() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function feedbackTopicLabel(topic) {
+  const found = FEEDBACK_TOPICS.find(([key]) => key === topic);
+  return found ? found[1] : (topic || 'Otro');
+}
+
+function feedbackRoleWord(role) {
+  if (role === 'teacher') return 'maestro';
+  if (role === 'guardian') return 'encargado';
+  if (role === 'admin') return 'administración';
+  return 'alumno';
+}
+
+function feedbackRoleTitle(role) {
+  if (role === 'teacher') return 'Maestro';
+  if (role === 'guardian') return 'Encargado';
+  if (role === 'admin') return 'Administración';
+  return 'Alumno';
+}
+
+function feedbackStarsMarkup(rating) {
+  const n = Number(rating);
+  if (!Number.isInteger(n) || n < 1 || n > 5) return '';
+  return `<span class="feedback-star-display" aria-label="${n} de 5 estrellas">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
+}
+
+function feedbackCard() {
+  if (!FEEDBACK_ENABLED || activeRole === 'admin' || studentPreviewId) return '';
+  return `
+    <section class="section">
+      <article class="surface-card feedback-card">
+        <p class="eyebrow">Tu opinión</p>
+        <h2>¿Cómo vamos?</h2>
+        <p class="payment-meta">Cuéntanos qué te gusta y qué podemos mejorar de las clases, los maestros, los videos o la app. Lo lee la administración de In Motion.</p>
+        <div class="feedback-card-actions">
+          <button class="button button--red button--small" type="button" data-open-feedback>Enviar un comentario</button>
+          ${myFeedback.length > 0 ? `<button class="text-button" type="button" data-open-my-feedback>Mis comentarios (${escapeHtml(myFeedback.length)})</button>` : ''}
+        </div>
+      </article>
+    </section>`;
+}
+
+function feedbackReplyNotice() {
+  if (!FEEDBACK_ENABLED || activeRole === 'admin' || studentPreviewId) return '';
+  const unseen = myFeedback.filter((item) => item.reply && !item.reply_seen_at).length;
+  if (!unseen) return '';
+  return `
+    <section class="section">
+      <article class="surface-card feedback-reply-notice">
+        <p class="eyebrow">Respuesta de la academia</p>
+        <h2>${unseen === 1 ? 'La academia respondió tu comentario' : `La academia respondió ${escapeHtml(unseen)} comentarios`}</h2>
+        <div class="feedback-card-actions">
+          <button class="button button--red button--small" type="button" data-open-my-feedback>Ver respuesta</button>
+        </div>
+      </article>
+    </section>`;
+}
+
+function feedbackClassOptionLabel(item, includeTeacher) {
+  const day = WEEKDAY_SHORT[item.weekday] || item.day || '';
+  const base = `${day} ${item.time} · ${item.name}`.trim();
+  return includeTeacher && item.teacher ? `${base} · ${item.teacher}` : base;
+}
+
+function feedbackClassOptionsHtml(topic) {
+  const includeTeacher = topic === 'maestros';
+  const all = Array.isArray(classData) ? classData : [];
+  const optionHtml = (item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(feedbackClassOptionLabel(item, includeTeacher))}</option>`;
+  let primary = [];
+  if (activeRole === 'student') primary = classesForStudent(currentStudent()?.id) || [];
+  else if (activeRole === 'teacher') primary = teacherClasses() || [];
+  const primaryIds = new Set(primary.map((item) => item.id));
+  const others = all.filter((item) => !primaryIds.has(item.id));
+  let html = '<option value="">No es de una clase en particular</option>';
+  if (primary.length) {
+    html += `<optgroup label="Tus clases">${primary.map(optionHtml).join('')}</optgroup>`;
+    if (others.length) html += `<optgroup label="Otras clases">${others.map(optionHtml).join('')}</optgroup>`;
+  } else {
+    html += all.map(optionHtml).join('');
+  }
+  return html;
+}
+
+function updateFeedbackClassField(form) {
+  if (!form) return;
+  const wrap = form.querySelector('[data-feedback-class-wrap]');
+  const select = form.querySelector('select[name="class_id"]');
+  const topic = form.querySelector('input[name="topic"]:checked')?.value || '';
+  if (!wrap || !select) return;
+  const show = topic === 'clases' || topic === 'maestros';
+  wrap.hidden = !show;
+  if (!show) {
+    select.value = '';
+    return;
+  }
+  const prev = select.value;
+  select.innerHTML = feedbackClassOptionsHtml(topic);
+  if (prev && [...select.options].some((opt) => opt.value === prev)) select.value = prev;
+}
+
+function openFeedbackModal() {
+  feedbackClientId = feedbackUuid();
+  const roleWord = feedbackRoleWord(activeRole);
+  openModal({
+    title: 'Enviar un comentario',
+    eyebrow: 'Tu opinión',
+    body: `
+      <form id="feedbackForm" class="modal-form" novalidate>
+        <div class="field">
+          <span>¿Sobre qué es?</span>
+          <div class="feedback-topics" role="radiogroup" aria-label="¿Sobre qué es?">
+            ${FEEDBACK_TOPICS.map(([key, label]) => `
+              <label class="feedback-topic-chip">
+                <input type="radio" name="topic" value="${escapeHtml(key)}" />
+                <span>${escapeHtml(label)}</span>
+              </label>`).join('')}
+          </div>
+        </div>
+        <label class="field" data-feedback-class-wrap hidden>
+          <span>¿Qué clase? (opcional)</span>
+          <select class="input" name="class_id">${feedbackClassOptionsHtml('')}</select>
+        </label>
+        <div class="field">
+          <span>¿Cómo calificas tu experiencia? (opcional)</span>
+          <div class="feedback-stars-row">
+            <div class="feedback-stars" role="radiogroup" aria-label="Calificación de 1 a 5">
+              ${[5, 4, 3, 2, 1].map((n) => `
+                <input type="radio" id="feedbackRating${n}" name="rating" value="${n}" />
+                <label for="feedbackRating${n}" aria-label="${n} de 5" title="${n} de 5">★</label>`).join('')}
+            </div>
+            <button class="text-button" type="button" data-clear-rating>Quitar calificación</button>
+          </div>
+        </div>
+        <label class="field">
+          <span>Tu comentario</span>
+          <textarea class="input" name="message" maxlength="1000" rows="5" placeholder="¿Qué te gustó? ¿Qué cambiarías?"></textarea>
+          <div class="feedback-char-count" id="feedbackCharCount">0 / 1000</div>
+        </label>
+        <div class="field">
+          <label class="feedback-anon-check">
+            <input type="checkbox" name="anonymous" />
+            <span><strong>Enviar sin mi nombre</strong></span>
+          </label>
+          <p class="payment-meta feedback-anon-help">La academia no verá tu nombre ni tu carné, solo que eres ${escapeHtml(roleWord)} y la clase si la elegiste. Así no te podrá responder, y tu comentario le llega al día siguiente.</p>
+        </div>
+        <p class="payment-meta" id="feedbackMessage" role="status"></p>
+        <div class="form-actions">
+          <button class="button button--light" type="button" data-close-modal>Cancelar</button>
+          <button class="button button--red" type="submit">Enviar comentario</button>
+        </div>
+      </form>
+    `
+  });
+}
+
+function clearFeedbackRating() {
+  const form = elements.modalLayer.querySelector('#feedbackForm');
+  if (!form) return;
+  form.querySelectorAll('input[name="rating"]').forEach((input) => { input.checked = false; });
+}
+
+async function handleFeedbackSubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const msgEl = form.querySelector('#feedbackMessage');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const topic = form.querySelector('input[name="topic"]:checked')?.value || '';
+  const classId = form.querySelector('select[name="class_id"]')?.value || '';
+  const rating = form.querySelector('input[name="rating"]:checked')?.value || '';
+  const rawMessage = String(form.querySelector('textarea[name="message"]')?.value || '');
+  const anonymous = Boolean(form.querySelector('input[name="anonymous"]')?.checked);
+
+  if (msgEl) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '';
+  }
+  if (!topic) {
+    if (msgEl) msgEl.textContent = 'Elige sobre qué es tu comentario.';
+    form.querySelector('input[name="topic"]')?.focus();
+    return;
+  }
+  if (rawMessage.trim().length < 3) {
+    if (msgEl) msgEl.textContent = 'Escribe tu comentario (al menos unas palabras).';
+    form.querySelector('textarea[name="message"]')?.focus();
+    return;
+  }
+
+  if (!isSupabaseConnected) {
+    closeModal();
+    showToast('Demostración', 'En la demostración el comentario no se envía.');
+    return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Enviando…';
+  }
+  try {
+    await submitFeedback({
+      clientId: feedbackClientId,
+      topic,
+      message: rawMessage.trim(),
+      rating: rating ? Number(rating) : null,
+      classId: classId || null,
+      anonymous
+    });
+    closeModal();
+    showToast('¡Gracias!', anonymous
+      ? 'Tu comentario anónimo le llegará a la academia mañana.'
+      : 'Tu comentario le llegó a la academia. Si te responden, lo verás aquí en tu Inicio.');
+    if (!anonymous) {
+      myFeedback = (await fetchMyFeedback()) || myFeedback;
+    }
+    renderAndFocus();
+  } catch (err) {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Enviar comentario';
+    }
+    if (msgEl) msgEl.textContent = friendlyError(err, 'No se pudo enviar. Revisa tu conexión e intenta de nuevo.');
+  }
+}
+
+function feedbackUserStatusLabel(status) {
+  if (status === 'leido') return 'Leído por la academia';
+  if (status === 'resuelto') return 'Resuelto';
+  return 'Enviado';
+}
+
+async function openMyFeedbackModal() {
+  const listHtml = myFeedback.length
+    ? `<div class="feedback-list">${myFeedback.map((item) => `
+        <article class="surface-card feedback-item">
+          <div class="feedback-item-head">
+            <span class="tag">${escapeHtml(feedbackTopicLabel(item.topic))}</span>
+            ${feedbackStarsMarkup(item.rating)}
+            <span>${escapeHtml(formatShortDateLocal(item.created_at))}</span>
+            <span class="tag">${escapeHtml(feedbackUserStatusLabel(item.status))}</span>
+          </div>
+          <p class="feedback-item-message">${escapeHtml(item.message)}</p>
+          ${item.reply ? `
+            <div class="feedback-reply">
+              <p class="feedback-reply-head">Respuesta de la academia · ${escapeHtml(item.replied_at ? formatShortDateLocal(item.replied_at) : '')}</p>
+              <p class="feedback-reply-body">${escapeHtml(item.reply)}</p>
+            </div>` : ''}
+        </article>`).join('')}</div>`
+    : '<div class="empty-state">Todavía no has enviado comentarios con tu nombre.</div>';
+
+  openModal({
+    title: 'Mis comentarios',
+    eyebrow: 'Tu opinión',
+    body: `
+      ${listHtml}
+      <div class="feedback-modal-footer">
+        <p class="payment-meta">Los comentarios anónimos no aparecen aquí.</p>
+        <button class="button button--red button--small" type="button" data-open-feedback>Enviar otro comentario</button>
+      </div>
+    `
+  });
+
+  const hasUnseen = myFeedback.some((item) => item.reply && !item.reply_seen_at);
+  if (isSupabaseConnected && hasUnseen) {
+    await markFeedbackRepliesSeen();
+    const nowIso = new Date().toISOString();
+    myFeedback = myFeedback.map((item) => (item.reply && !item.reply_seen_at ? { ...item, reply_seen_at: nowIso } : item));
+    renderApp();
+  }
+}
+
+function adminFeedbackNotice() {
+  if (!FEEDBACK_ENABLED || !feedbackCounts) return '';
+  const nuevo = Number(feedbackCounts.nuevo) || 0;
+  if (nuevo > 0) {
+    return `
+      <section class="section">
+        <article class="surface-card admin-notice">
+          <p class="eyebrow">Comentarios</p>
+          <h2>${nuevo === 1 ? '1 comentario nuevo' : `${escapeHtml(nuevo)} comentarios nuevos`}</h2>
+          <div class="form-actions"><button class="button button--red button--small" type="button" data-go="comentarios">Ver comentarios</button></div>
+        </article>
+      </section>`;
+  }
+  return `
+    <section class="section">
+      <div class="surface-card feedback-admin-quiet">
+        <span class="payment-meta">Comentarios: no hay nuevos.</span>
+        <button class="text-button" type="button" data-go="comentarios">Ver todos →</button>
+      </div>
+    </section>`;
+}
+
+function renderAdminFeedback() {
+  if (!isSupabaseConnected || DEMO_MODE) {
+    return `
+      <header class="page-heading">
+        <div>
+          <p class="eyebrow">Administración</p>
+          <h1>Comentarios</h1>
+          <p>Lo que alumnos, encargados y maestros le dicen a la academia.</p>
+        </div>
+      </header>
+      <div class="empty-state"><strong>Sin datos en demostración</strong>Los comentarios solo funcionan con datos reales.</div>
+    `;
+  }
+
+  const key = JSON.stringify({ ...feedbackFilter, limit: feedbackLimit });
+  const fresh = feedbackInbox && feedbackInboxKey === key && (Date.now() - feedbackInboxAt) < 60000;
+  if (!fresh) queueMicrotask(() => loadFeedbackInbox());
+
+  return `
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Administración</p>
+        <h1>Comentarios</h1>
+        <p>Lo que alumnos, encargados y maestros le dicen a la academia.</p>
+      </div>
+    </header>
+    <div id="feedbackInboxBody">${fresh ? feedbackInboxMarkup(feedbackInbox) : '<div class="empty-state">Cargando…</div>'}</div>
+  `;
+}
+
+async function loadFeedbackInbox() {
+  if (!isSupabaseConnected || DEMO_MODE || activeRole !== 'admin' || activeRoute !== 'comentarios') return;
+  const body = document.querySelector('#feedbackInboxBody');
+  if (!body) return;
+  const key = JSON.stringify({ ...feedbackFilter, limit: feedbackLimit });
+  body.innerHTML = '<div class="empty-state">Cargando…</div>';
+  try {
+    const result = await fetchFeedbackInbox({ ...feedbackFilter, limit: feedbackLimit });
+    feedbackInbox = result;
+    feedbackInboxAt = Date.now();
+    feedbackInboxKey = key;
+    if (result?.counts) feedbackCounts = result.counts;
+    const currentBody = document.querySelector('#feedbackInboxBody');
+    if (currentBody) currentBody.innerHTML = feedbackInboxMarkup(result);
+  } catch (err) {
+    const currentBody = document.querySelector('#feedbackInboxBody');
+    if (currentBody) {
+      const text = err?.missingMigration ? 'Falta ejecutar la migración 018 en Supabase.' : friendlyError(err, 'No se pudieron cargar los comentarios.');
+      currentBody.innerHTML = `<div class="empty-state"><strong>No se pudo cargar</strong>${escapeHtml(text)}</div>`;
+    }
+  }
+}
+
+function feedbackInboxItemMarkup(item) {
+  const dateLabel = item.anonymous ? formatShortDateLocal(item.created_at) : formatDateTime(item.created_at);
+  const roleLabel = feedbackRoleTitle(item.author_role);
+  const who = item.anonymous
+    ? `Anónimo · ${roleLabel}`
+    : [item.author_name || 'Sin nombre', item.card_number, item.author_level, roleLabel].filter(Boolean).join(' · ');
+  const classParts = item.class_name
+    ? [WEEKDAY_SHORT[item.class_weekday] ? `${WEEKDAY_SHORT[item.class_weekday]} ${item.class_time || ''}`.trim() : (item.class_time || ''), item.class_name, item.class_teacher].filter(Boolean).join(' · ')
+    : '';
+  const waUrl = !item.anonymous && item.author_phone
+    ? buildWhatsAppUrl(item.author_phone, `Hola ${item.author_name || ''}, te escribimos de In Motion por tu comentario en la app.`)
+    : '';
+  return `
+    <article class="surface-card feedback-item">
+      <div class="feedback-item-head">
+        <span class="tag">${escapeHtml(feedbackTopicLabel(item.topic))}</span>
+        ${feedbackStarsMarkup(item.rating)}
+        <span>${escapeHtml(dateLabel)}</span>
+        <span class="tag">${escapeHtml(FEEDBACK_STATUS_LABELS[item.status] || item.status)}</span>
+      </div>
+      <p class="feedback-item-who">${escapeHtml(who)}</p>
+      ${classParts ? `<p class="feedback-item-class">Clase: ${escapeHtml(classParts)}</p>` : ''}
+      <p class="feedback-item-message">${escapeHtml(item.message)}</p>
+      ${item.reply ? `
+        <div class="feedback-reply">
+          <p class="feedback-reply-head">Respondió ${escapeHtml(item.replied_by_name || 'Administración')} · ${escapeHtml(item.replied_at ? formatDateTime(item.replied_at) : '')}</p>
+          <p class="feedback-reply-body">${escapeHtml(item.reply)}</p>
+          ${item.reply_seen_at ? '<p class="feedback-reply-seen">La persona ya la vio</p>' : ''}
+        </div>` : ''}
+      <div class="feedback-item-actions">
+        ${item.status === 'nuevo' ? `<button class="button button--light button--small" type="button" data-feedback-set="leido" data-feedback-id="${escapeHtml(item.id)}">Marcar leído</button>` : ''}
+        ${item.status !== 'resuelto' ? `<button class="button button--light button--small" type="button" data-feedback-set="resuelto" data-feedback-id="${escapeHtml(item.id)}">Resolver</button>` : ''}
+        ${item.status === 'resuelto' || item.status === 'leido' ? `<button class="button button--light button--small" type="button" data-feedback-set="nuevo" data-feedback-id="${escapeHtml(item.id)}">Volver a nuevo</button>` : ''}
+        ${!item.anonymous ? `<button class="button button--red button--small" type="button" data-feedback-reply data-feedback-id="${escapeHtml(item.id)}">${item.reply ? 'Editar respuesta' : 'Responder'}</button>` : ''}
+        ${waUrl ? `<a class="button button--light button--small" href="${escapeHtml(waUrl)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+      </div>
+    </article>`;
+}
+
+function feedbackInboxMarkup(data) {
+  const counts = data?.counts || { nuevo: 0, leido: 0, resuelto: 0, total: 0 };
+  const rating = data?.rating_30d || { avg: null, count: 0 };
+  const byTopic = data?.by_topic || {};
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const filteredTotal = Number(data?.filtered_total) || items.length;
+  const tabs = [
+    ['nuevo', `Nuevos (${counts.nuevo || 0})`],
+    ['leido', `Leídos (${counts.leido || 0})`],
+    ['resuelto', `Resueltos (${counts.resuelto || 0})`],
+    ['', `Todos (${counts.total || 0})`]
+  ];
+  const emptyText = feedbackFilter.status === 'nuevo' && !feedbackFilter.topic
+    ? 'No hay comentarios nuevos.'
+    : 'No hay comentarios con este filtro.';
+
+  return `
+    <div class="feedback-summary-grid">
+      <article class="surface-card feedback-summary-card">
+        <span>Nuevos</span>
+        <strong>${escapeHtml(counts.nuevo || 0)}</strong>
+      </article>
+      <article class="surface-card feedback-summary-card">
+        <span>Calificación de los últimos 30 días</span>
+        ${Number(rating.count) > 0
+          ? `<strong>★ ${escapeHtml(Number(rating.avg).toFixed(1))}</strong><small>de ${escapeHtml(rating.count)} calificaci${Number(rating.count) === 1 ? 'ón' : 'ones'}</small>`
+          : '<strong>Sin calificaciones</strong>'}
+      </article>
+      <article class="surface-card feedback-summary-card">
+        <span>Total recibidos</span>
+        <strong>${escapeHtml(counts.total || 0)}</strong>
+      </article>
+    </div>
+    <div class="feedback-filters-bar">
+      <div class="feedback-status-tabs" role="group" aria-label="Filtrar por estado">
+        ${tabs.map(([val, label]) => {
+          const active = (feedbackFilter.status || '') === val;
+          return `<button class="filter-chip ${active ? 'is-active' : ''}" type="button" data-feedback-status="${escapeHtml(val)}" aria-pressed="${active}">${escapeHtml(label)}</button>`;
+        }).join('')}
+      </div>
+      <select class="input feedback-topic-select" data-feedback-topic aria-label="Filtrar por tema">
+        <option value="" ${!feedbackFilter.topic ? 'selected' : ''}>Todos los temas</option>
+        ${FEEDBACK_TOPICS.map(([key, label]) => {
+          const openCount = Number(byTopic[key]) || 0;
+          const text = openCount > 0 ? `${label} (${openCount})` : label;
+          return `<option value="${escapeHtml(key)}" ${feedbackFilter.topic === key ? 'selected' : ''}>${escapeHtml(text)}</option>`;
+        }).join('')}
+      </select>
+    </div>
+    ${items.length
+      ? `<div class="feedback-list">${items.map(feedbackInboxItemMarkup).join('')}</div>`
+      : `<div class="empty-state">${escapeHtml(emptyText)}</div>`}
+    ${items.length < filteredTotal
+      ? '<div class="feedback-more-wrap"><button class="button button--light button--small" type="button" data-feedback-more>Ver más</button></div>'
+      : ''}
+  `;
+}
+
+async function handleFeedbackStatusChange(button) {
+  const id = button.dataset.feedbackId;
+  const status = button.dataset.feedbackSet;
+  if (!id || !status) return;
+  button.disabled = true;
+  try {
+    await updateFeedback({ id, status });
+    feedbackInboxAt = 0;
+    showToast('Guardado.', '');
+    await loadFeedbackInbox();
+  } catch (err) {
+    button.disabled = false;
+    showToast('No se guardó', friendlyError(err));
+  }
+}
+
+function openFeedbackReplyModal(id) {
+  const item = (feedbackInbox?.items || []).find((entry) => String(entry.id) === String(id));
+  if (!item || item.anonymous) return;
+  openModal({
+    title: 'Responder comentario',
+    eyebrow: 'Comentarios',
+    body: `
+      <div class="feedback-quote">${escapeHtml(item.message)}</div>
+      <form id="feedbackReplyForm" class="modal-form" data-feedback-id="${escapeHtml(item.id)}" novalidate>
+        <label class="field">
+          <span>Respuesta</span>
+          <textarea class="input" name="reply" maxlength="1000" rows="5" placeholder="Escribe tu respuesta…">${escapeHtml(item.reply || '')}</textarea>
+        </label>
+        <p class="payment-meta">Le aparece a la persona en su Inicio de la app.</p>
+        <p class="payment-meta" id="feedbackReplyMessage" role="status"></p>
+        <div class="form-actions">
+          <button class="button button--light" type="button" data-close-modal>Cancelar</button>
+          ${item.reply ? `<button class="button button--light" type="button" data-feedback-clear-reply data-feedback-id="${escapeHtml(item.id)}">Borrar respuesta</button>` : ''}
+          <button class="button button--red" type="submit">Enviar respuesta</button>
+        </div>
+      </form>
+    `
+  });
+}
+
+async function handleFeedbackReplySubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const id = form.dataset.feedbackId;
+  const msgEl = form.querySelector('#feedbackReplyMessage');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const reply = String(form.querySelector('textarea[name="reply"]')?.value || '').trim();
+  if (msgEl) {
+    msgEl.style.color = 'var(--red)';
+    msgEl.textContent = '';
+  }
+  if (!reply) {
+    if (msgEl) msgEl.textContent = 'Escribe la respuesta.';
+    form.querySelector('textarea[name="reply"]')?.focus();
+    return;
+  }
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Enviando…';
+  }
+  try {
+    await updateFeedback({ id, reply });
+    feedbackInboxAt = 0;
+    closeModal();
+    showToast('Respuesta enviada.', '');
+    await loadFeedbackInbox();
+  } catch (err) {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Enviar respuesta';
+    }
+    if (msgEl) msgEl.textContent = friendlyError(err, 'No se pudo enviar la respuesta.');
+  }
+}
+
+async function handleFeedbackClearReply(button) {
+  const id = button.dataset.feedbackId;
+  if (!id) return;
+  button.disabled = true;
+  try {
+    await updateFeedback({ id, reply: '' });
+    feedbackInboxAt = 0;
+    closeModal();
+    showToast('Guardado.', '');
+    await loadFeedbackInbox();
+  } catch (err) {
+    button.disabled = false;
+    showToast('No se guardó', friendlyError(err));
+  }
+}
 
 initSessionAndBoot();

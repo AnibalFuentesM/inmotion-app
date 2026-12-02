@@ -2,6 +2,7 @@ import { formatDisplayDate, getDriveFileId } from './video-model.js';
 import { isVideoSaved, toggleSavedVideo, addRecentVideo } from './storage.js';
 import { createDancePlayer } from './dance-player.js';
 import { getStepsForVideoUrl } from './video-steps.js';
+import { track, trackVideo } from './analytics.js';
 
 /**
  * @param {string} url
@@ -81,14 +82,47 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
   if (isDirectMediaUrl(videoUrl)) {
     const playerContainer = document.createElement('div');
     playerWrap.appendChild(playerContainer);
+    const videoId = record?.stableId || record?.id;
+    const steps = getStepsForVideoUrl(videoUrl);
+    let playerReady = false;
+    let prevLoopActive = false;
+    // «Repetir paso» y el bucle por paso activan el bucle A-B por dentro: eso ya se
+    // registra como step_jump, no como video_ab_loop.
+    let stepLoopPending = false;
     const dancePlayer = createDancePlayer(playerContainer, {
       videoUrl,
       title: record?.step_name || 'Paso de baile',
       tags: record?.tags || [],
       style: record?.style || '',
       level: record?.level || '',
-      steps: getStepsForVideoUrl(videoUrl),
+      steps,
       stepQuery,
+      onStepJump: (index, step, mode) => {
+        if (!playerReady) return;
+        if (mode === 'repeat' || mode === 'loop') stepLoopPending = true;
+        track('step_jump', { video_id: videoId, step_index: index, step_name: step?.name || '', mode });
+      },
+      onSpeedChange: (speed) => {
+        if (!playerReady) return;
+        track('video_speed', { video_id: videoId, speed });
+      },
+      onMirrorChange: (on) => {
+        if (!playerReady) return;
+        track('video_mirror', { video_id: videoId, on: Boolean(on) });
+      },
+      onLoopChange: (_a, _b, active) => {
+        const isActive = Boolean(active);
+        if (playerReady && isActive && !prevLoopActive) {
+          // Se espera al final del clic: si vino de un paso, onStepJump ya marcó stepLoopPending.
+          queueMicrotask(() => {
+            if (!stepLoopPending) track('video_ab_loop', { video_id: videoId });
+            stepLoopPending = false;
+          });
+        } else {
+          stepLoopPending = false;
+        }
+        prevLoopActive = isActive;
+      },
       onOrientationDetected: (isVertical) => {
         const modalPanel = playerWrap.closest('.modal-panel');
         if (modalPanel) {
@@ -96,8 +130,19 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
         }
       }
     });
+    playerReady = true;
+    const videoEl = playerContainer.querySelector('video');
+    const stopTracking = videoEl
+      ? trackVideo(videoEl, {
+          videoId,
+          title: record?.step_name,
+          style: record?.style,
+          level: record?.level,
+          steps
+        })
+      : null;
     if (typeof onPlayerCreated === 'function') {
-      onPlayerCreated(dancePlayer);
+      onPlayerCreated(dancePlayer, stopTracking);
     }
     return playerWrap;
   }
@@ -179,11 +224,22 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   let currentRecord = null;
   /** @type {any} */
   let activeDancePlayer = null;
+  /** @type {(() => void) | null} */
+  let activeVideoStop = null;
+  let openSource = 'card';
 
   /**
    * Stop any active video or audio playback immediately.
    */
   function stopPlayback() {
+    if (activeVideoStop) {
+      try {
+        activeVideoStop();
+      } catch {
+        // Ignore cleanup exceptions
+      }
+      activeVideoStop = null;
+    }
     if (activeDancePlayer) {
       try {
         activeDancePlayer.destroy();
@@ -243,7 +299,19 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     // Track as opened / recently viewed
     const videoId = record.stableId || record.id;
     addRecentVideo(videoId);
-
+    const stepQuery = typeof getSearchText === 'function' ? getSearchText() || '' : '';
+    const steps = getStepsForVideoUrl(record.video_url);
+    const openProps = {
+      video_id: videoId,
+      title: record.step_name,
+      style: record.style,
+      level: record.level,
+      source: openSource,
+      has_steps: steps.length > 0,
+      player: isDirectMediaUrl(record.video_url) ? 'dance' : 'drive'
+    };
+    if (stepQuery.trim()) openProps.step_query = stepQuery.trim().slice(0, 60);
+    track('video_open', openProps);
 
     if (modalTitle) {
       modalTitle.textContent = record.step_name;
@@ -276,10 +344,11 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
       buildPlayer(
         record.video_url,
         record,
-        (player) => {
+        (player, stopTracking) => {
           activeDancePlayer = player;
+          activeVideoStop = stopTracking || null;
         },
-        typeof getSearchText === 'function' ? getSearchText() || '' : ''
+        stepQuery
       )
     );
 
@@ -341,6 +410,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     const newIndex = currentIndex + direction;
     if (newIndex >= 0 && newIndex < navigationList.length) {
       currentIndex = newIndex;
+      openSource = 'prev_next';
       renderRecord(navigationList[currentIndex]);
     }
   }
@@ -454,6 +524,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     const targetId = record.stableId || record.id;
     const foundIndex = navigationList.findIndex((r) => (r.stableId || r.id) === targetId);
     currentIndex = foundIndex !== -1 ? foundIndex : 0;
+    openSource = 'card';
 
     renderRecord(navigationList[currentIndex]);
 

@@ -1,4 +1,5 @@
 import { APP_CONFIG } from './config.js';
+import { track } from './analytics.js';
 import { createAdminPanel } from './admin-panel.js';
 import { fetchSheetData } from './data-source.js';
 import { buildFilterState, applyFilters, getUniqueFieldValues, getActiveFilters } from './filters.js';
@@ -177,10 +178,13 @@ const state = {
 };
 
 let currentEmptyAction = null;
+let appOpenTracked = false;
+let lastTrackedSearch = '';
 
 const modal = createVideoModal(elements.videoModal, {
   getSearchText: () => state.filters.searchText,
-  onSaveToggle: () => {
+  onSaveToggle: (record, isSaved) => {
+    track('video_saved', { video_id: record?.stableId || record?.id, saved: Boolean(isSaved) });
     updateBadgesAndTabState();
     if (state.filters.view === 'saved') {
       renderCatalog();
@@ -426,7 +430,8 @@ function renderCatalog() {
     container: elements.cardsGrid,
     records: state.filtered,
     onCardClick: (record) => modal.open(record, state.filtered),
-    onSaveToggle: () => {
+    onSaveToggle: (record, isSaved) => {
+      track('video_saved', { video_id: record?.stableId || record?.id, saved: Boolean(isSaved) });
       updateBadgesAndTabState();
       if (state.filters.view === 'saved') {
         renderCatalog();
@@ -439,6 +444,7 @@ function renderCatalog() {
 
 function setView(view) {
   state.filters.view = view;
+  track('catalog_tab', { view });
   renderCatalog();
 }
 
@@ -448,6 +454,7 @@ function resetFilters() {
   state.filters.style = 'all';
   state.filters.level = 'all';
   state.sortOrder = 'recent';
+  lastTrackedSearch = '';
 
   if (elements.searchInput) elements.searchInput.value = '';
   if (elements.periodFilter) elements.periodFilter.value = 'all';
@@ -476,6 +483,10 @@ async function loadVideos() {
     populateSelect(elements.levelFilter, getUniqueFieldValues(state.records, 'level'), 'Todos los niveles');
 
     renderCatalog();
+    if (!appOpenTracked) {
+      appOpenTracked = true;
+      track('app_open', { load_ms: Math.round(performance.now()), videos: state.records.length });
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Error desconocido al cargar los videos.';
     showError(message);
@@ -509,29 +520,51 @@ function bindEvents() {
     }, 150)
   );
 
+  elements.searchInput?.addEventListener(
+    'input',
+    debounce((event) => {
+      const target = /** @type {HTMLInputElement} */ (event.target);
+      const query = target.value.trim().toLowerCase().slice(0, 60);
+      if (!query || query === lastTrackedSearch) return;
+      lastTrackedSearch = query;
+      track('catalog_search', { query, results_count: state.filtered.length });
+    }, 1500)
+  );
+
   elements.periodFilter?.addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     state.filters.period = target.value;
     renderCatalog();
+    track('catalog_filter', { key: 'period', value: target.value });
   });
 
   elements.styleFilter?.addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     state.filters.style = target.value;
     renderCatalog();
+    track('catalog_filter', { key: 'style', value: target.value });
   });
 
   elements.levelFilter?.addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     state.filters.level = target.value;
     renderCatalog();
+    track('catalog_filter', { key: 'level', value: target.value });
   });
 
   elements.sortOrder?.addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     state.sortOrder = target.value;
     renderCatalog();
+    track('catalog_filter', { key: 'sort', value: target.value });
   });
+
+  const staffToolsSection = document.getElementById('staffToolsSection');
+  staffToolsSection?.addEventListener('toggle', () => {
+    if (staffToolsSection.open) track('upload_panel_opened');
+  });
+  // Si el panel ya viene abierto al cargar, el evento toggle no se dispara.
+  if (staffToolsSection?.open) track('upload_panel_opened');
 
   elements.viewTabs?.forEach((tab) => {
     tab.addEventListener('click', () => {
