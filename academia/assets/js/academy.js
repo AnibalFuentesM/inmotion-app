@@ -2181,6 +2181,59 @@ function icon(name) {
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.home}</svg>`;
 }
 
+/** Builds a password input field with an accessible visibility toggle button. */
+function passwordFieldMarkup({ id, name, label, autocomplete = 'current-password', minlength = 0, required = false, placeholder = '' }) {
+  const safeId = escapeHtml(id);
+  const attrs = [
+    'class="input"',
+    `id="${safeId}"`,
+    'type="password"',
+    `name="${escapeHtml(name)}"`,
+    required ? 'required' : '',
+    minlength ? `minlength="${Number(minlength)}"` : '',
+    autocomplete ? `autocomplete="${escapeHtml(autocomplete)}"` : '',
+    placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ''
+  ].filter(Boolean).join(' ');
+  return `
+    <div class="field">
+      <label for="${safeId}">${escapeHtml(label)}</label>
+      <div class="password-field">
+        <input ${attrs} />
+        <button type="button" class="password-toggle" aria-pressed="false" aria-label="Mostrar contraseña" aria-controls="${safeId}">
+          <svg class="icon-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.8" /></svg>
+          <svg class="icon-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10 10a2.83 2.83 0 0 0 4 4" /><path d="M9.9 6.2A10.2 10.2 0 0 1 12 6c6 0 9.5 6 9.5 6a16.8 16.8 0 0 1-3.6 4.4" /><path d="M6.6 7.4C4.1 9.1 2.5 12 2.5 12s3.5 6 9.5 6c1.6 0 3-.4 4.3-1" /></svg>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+/** Resets all revealed password fields inside root back to masked state. */
+function resetPasswordToggles(root = document) {
+  root.querySelectorAll('.password-field').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    const toggle = wrap.querySelector('.password-toggle');
+    if (input) input.type = 'password';
+    if (toggle) toggle.setAttribute('aria-pressed', 'false');
+  });
+}
+
+document.addEventListener('click', (event) => {
+  const toggle = event.target.closest?.('.password-toggle');
+  if (!toggle) return;
+  const input = toggle.closest('.password-field')?.querySelector('input');
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+});
+
+document.addEventListener('reset', (event) => {
+  if (event.target instanceof HTMLFormElement) {
+    resetPasswordToggles(event.target);
+  }
+});
+
 function routeFeatureEnabled(options = {}) {
   if (options.feature === 'attendance') return ATTENDANCE_ENABLED;
   if (options.feature === 'classList') return CLASS_LIST_ENABLED;
@@ -8509,14 +8562,8 @@ function openProfile() {
         </section>
         <form id="changePasswordForm" class="modal-form" style="margin-top:18px">
           <p class="eyebrow">Cambiar contraseña</p>
-          <label class="field">
-            <span>Nueva contraseña</span>
-            <input class="input" type="password" name="password" required minlength="8" autocomplete="new-password" />
-          </label>
-          <label class="field">
-            <span>Repite la nueva contraseña</span>
-            <input class="input" type="password" name="confirm" required minlength="8" autocomplete="new-password" />
-          </label>
+          ${passwordFieldMarkup({ id: 'changePasswordInput', name: 'password', label: 'Nueva contraseña', autocomplete: 'new-password', minlength: 8, required: true })}
+          ${passwordFieldMarkup({ id: 'changePasswordConfirm', name: 'confirm', label: 'Repite la nueva contraseña', autocomplete: 'new-password', minlength: 8, required: true })}
           <p class="payment-meta" id="changePasswordMessage" role="status"></p>
           <div class="form-actions">
             <button class="button button--light" type="submit" id="changePasswordSubmit">Guardar contraseña</button>
@@ -10288,6 +10335,7 @@ function showNewPasswordStep(firstName, typedPassword = '') {
   initialPassword = typedPassword;
   const form = document.querySelector('#accessNewPasswordForm');
   if (!form) return enterDemo(activeRole, 'inicio');
+  resetPasswordToggles(form);
   document.querySelector('#accessLoginForm').hidden = true;
   document.querySelectorAll('[data-first-login-hide]').forEach((el) => { el.hidden = true; });
   document.querySelector('#accessNewPasswordGreeting').textContent = firstName ? `Hola, ${firstName}.` : 'Hola.';
@@ -10387,10 +10435,7 @@ function openAuthModal() {
             <span>Correo electrónico</span>
             <input class="input" type="email" name="email" required autocomplete="username" placeholder="ejemplo@inmotion.gt" />
           </label>
-          <label class="field">
-            <span>Contraseña</span>
-            <input class="input" type="password" name="password" required autocomplete="current-password" placeholder="••••••••" />
-          </label>
+          ${passwordFieldMarkup({ id: 'authLoginPassword', name: 'password', label: 'Contraseña', autocomplete: 'current-password', required: true, placeholder: '••••••••' })}
           <p class="payment-meta" id="authErrorMessage" role="status" style="color:var(--red)"></p>
           <div class="form-actions">
             <button class="button button--light" type="button" data-close-modal>Cancelar</button>
