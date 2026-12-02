@@ -792,7 +792,7 @@ export async function fetchRemoteAttendance() {
   for (const r of rows) {
     const cardNumber = profileUuidToCard.get(r.student_id);
     const classId = r.class_sessions?.class_id;
-    const at = r.class_sessions?.session_date || r.recorded_at?.slice(0, 10);
+    const at = r.class_sessions?.session_date || (r.recorded_at ? guatemalaDateStr(r.recorded_at) : '');
     if (cardNumber && classId && at) {
       log.push({ studentId: cardNumber, classId, at });
     }
@@ -963,7 +963,7 @@ export async function fetchRemoteExtraPayments(students = []) {
       period: r.period,
       amount: Number(r.amount) || 0,
       method: r.payment_method || 'efectivo',
-      paidAt: r.recorded_at?.slice(0, 10) || '',
+      paidAt: r.recorded_at ? guatemalaDateStr(r.recorded_at) : '',
       date: r.recorded_at ? formatShortDate(r.recorded_at) : ''
     };
   }).filter(Boolean);
@@ -1025,13 +1025,34 @@ export function formatPeriodMonth(periodStr) {
   }
 }
 
+/**
+ * Helper de fecha local de Guatemala (America/Guatemala).
+ * Retorna fecha en formato YYYY-MM-DD según el huso oficial UTC-6.
+ * Evita el desfase donde toISOString().slice(0, 10) o recorded_at.slice(0, 10)
+ * adelantan el día a partir de las 18:00 hora local.
+ */
+export function guatemalaDateStr(dateOrStr = new Date()) {
+  if (!dateOrStr) return '';
+  if (typeof dateOrStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateOrStr)) return dateOrStr;
+  const d = typeof dateOrStr === 'string' ? new Date(dateOrStr) : dateOrStr;
+  if (!d || isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Guatemala',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(d);
+}
+
 export function formatShortDate(dateOrStr) {
   if (!dateOrStr) return '';
   try {
-    const date = typeof dateOrStr === 'string' ? new Date(dateOrStr.length === 10 ? `${dateOrStr}T12:00:00` : dateOrStr) : dateOrStr;
+    const date = typeof dateOrStr === 'string' ? new Date(dateOrStr.length === 10 ? `${dateOrStr}T12:00:00-06:00` : dateOrStr) : dateOrStr;
     if (isNaN(date.getTime())) return String(dateOrStr);
-    const month = new Intl.DateTimeFormat('es-GT', { month: 'short' }).format(date).replace('.', '').toLowerCase();
-    return `${date.getDate()} ${month} ${date.getFullYear()}`;
+    const day = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', day: 'numeric' }).format(date);
+    const month = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', month: 'short' }).format(date).replace('.', '').toLowerCase();
+    const year = new Intl.DateTimeFormat('es-GT', { timeZone: 'America/Guatemala', year: 'numeric' }).format(date);
+    return `${day} ${month} ${year}`;
   } catch {
     return String(dateOrStr);
   }
@@ -1098,14 +1119,14 @@ export async function fetchRemotePayments(students = []) {
         amount: Number(r.amount) || 0,
         method: r.payment_method || 'transferencia',
         reference: r.notes || '',
-        paidAt: r.recorded_at?.slice(0, 10) || '',
+        paidAt: r.recorded_at ? guatemalaDateStr(r.recorded_at) : '',
         date: r.recorded_at ? formatShortDate(r.recorded_at) : '',
         key: r.idempotency_key || undefined
       });
     }
   }
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = guatemalaDateStr();
   const payments = [];
   for (const group of groups.values()) {
     const { card, uuid, period, membership: m, abonos } = group;
@@ -1243,4 +1264,126 @@ export async function assignRemoteTeacher({ classIds, teacherId, teacherName }) 
   const ids = classIds.map((id) => `"${id}"`).join(',');
   await db.update('classes', `id=in.(${ids})`, { teacher_id: teacherId || null, teacher_name: teacherName || null });
   return true;
+}
+
+/**
+ * Analítica de uso (migración 017): manda un lote de eventos a log_events.
+ * Con keepalive (al cerrar la página) no se renueva la sesión: se usa el token actual.
+ */
+export async function sendAnalyticsEvents(events, { keepalive = false } = {}) {
+  if (!currentAuthToken) {
+    const err = new Error('Sin sesión para analítica');
+    err.status = 0;
+    throw err;
+  }
+  const url = `${SUPABASE_URL}/rest/v1/rpc/log_events`;
+  const init = { method: 'POST', body: JSON.stringify({ p_events: events }), keepalive };
+  // En «Ver como alumno» authFetch corta toda escritura; estos son eventos de la propia
+  // administración (la cola está en pausa durante la vista), así que salen con fetch directo.
+  const direct = keepalive || readOnlyPreview;
+  const res = direct ? await fetch(url, { ...init, headers: getHeaders() }) : await authFetch(url, init);
+  if (!res.ok) {
+    const err = new Error(`log_events ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+/** Aviso de privacidad visto y «No registrar mi uso». Devuelve el perfil actualizado en memoria. */
+export async function setMyAnalyticsPrefs({ noticeSeen = null, optOut = null } = {}) {
+  const prefs = await db.rpc('set_my_analytics_prefs', { p_notice_seen: noticeSeen, p_opt_out: optOut });
+  if (authenticatedProfile && prefs) authenticatedProfile = { ...authenticatedProfile, ...prefs };
+  return authenticatedProfile;
+}
+
+/** Tablero de uso (solo administración). from y to: 'YYYY-MM-DD' de Guatemala. */
+export async function fetchAnalyticsDashboard({ from, to, roles = null, level = null }) {
+  return db.rpc('analytics_dashboard', { p_from: from, p_to: to, p_roles: roles, p_level: level, p_exclude_samples: true });
+}
+
+/** Línea de tiempo de una persona (solo administración). */
+export async function fetchAnalyticsPerson(profileId, limit = 300) {
+  return db.rpc('analytics_person', { p_profile_id: profileId, p_limit: limit });
+}
+
+// ---------------------------------------------------------------------------
+// Comentarios de alumnos (migración 018)
+// ---------------------------------------------------------------------------
+
+// Sin la migración 018 la función o la tabla no existen: PostgREST responde 404
+// (PGRST202 para funciones, PGRST205 / 42P01 para tablas).
+export function isFeedbackMissing(err) {
+  return err?.status === 404 || /PGRST202|PGRST205|42P01|could not find|does not exist/i.test(`${err?.code || ''} ${err?.message || ''}`);
+}
+
+function feedbackError(err) {
+  if (isFeedbackMissing(err)) {
+    const error = new Error('Esta función todavía no está lista. Intenta más tarde.');
+    error.userMessage = error.message;
+    error.missingMigration = true;
+    return error;
+  }
+  return err;
+}
+
+/** Manda un comentario. clientId: crypto.randomUUID() generado al abrir el formulario. */
+export async function submitFeedback({ clientId, topic, message, rating = null, classId = null, anonymous = false }) {
+  try {
+    const res = await db.rpc('submit_feedback', {
+      p_client_id: clientId,
+      p_topic: topic,
+      p_message: message,
+      p_rating: rating,
+      p_class_id: classId,
+      p_anonymous: anonymous
+    });
+    return Array.isArray(res) ? res[0] : res;
+  } catch (err) {
+    throw feedbackError(err);
+  }
+}
+
+/**
+ * Los comentarios con nombre de la persona con sesión (los anónimos no vuelven).
+ * Devuelve null si la migración 018 no está: la app esconde la tarjeta.
+ */
+export async function fetchMyFeedback(limit = 20) {
+  if (!authenticatedProfile?.id) return null;
+  try {
+    const rows = await db.get('feedback',
+      `select=id,created_at,topic,class_id,rating,message,status,reply,replied_at,reply_seen_at&author_id=eq.${authenticatedProfile.id}&order=created_at.desc&limit=${limit}`);
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    console.warn('[In Motion] Comentarios no disponibles (¿falta la migración 018?):', err.message);
+    return null;
+  }
+}
+
+export async function markFeedbackRepliesSeen() {
+  try {
+    return Number(await db.rpc('mark_feedback_replies_seen', {})) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Solo administración. status: 'nuevo' | 'leido' | 'resuelto' | null. topic: un tema o null. */
+export async function fetchFeedbackInbox({ status = null, topic = null, limit = 50, offset = 0 } = {}) {
+  try {
+    return await db.rpc('feedback_inbox', { p_status: status, p_topic: topic, p_limit: limit, p_offset: offset });
+  } catch (err) {
+    if (isFeedbackMissing(err)) {
+      const error = new Error('Falta ejecutar la migración 018 en Supabase.');
+      error.userMessage = error.message;
+      error.missingMigration = true;
+      throw error;
+    }
+    throw err;
+  }
+}
+
+/** Solo administración. reply: null = no cambia, '' = borra, texto = responde. */
+export async function updateFeedback({ id, status = null, reply = null }) {
+  return db.rpc('feedback_update', { p_id: id, p_status: status, p_reply: reply });
 }
