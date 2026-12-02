@@ -1146,6 +1146,7 @@ export async function fetchRemotePayments(students = []) {
       id: complete ? last.id : (m ? `MEM-${m.id.slice(0, 8)}` : last.id),
       remoteId: complete ? last.remoteId : undefined,
       membershipId: m?.id,
+      withoutPlan: !m,
       studentId: card,
       studentUuid: uuid,
       student: student?.name || card,
@@ -1179,22 +1180,65 @@ function periodBounds(period) {
   return { start: `${period}-01`, end: `${period}-${String(last).padStart(2, '0')}` };
 }
 
-async function membershipForPeriod(studentUuid, period, planName, planPrice) {
+function missingMigration019(err) {
+  return /assign_student_plan_period|could not find the function|schema cache/i.test(String(err?.message || ''));
+}
+
+async function membershipForPeriod(studentUuid, period, planName, planPrice, isPromo = false) {
+  try {
+    const res = await db.rpc('assign_student_plan_period', {
+      p_student_id: studentUuid,
+      p_period: period,
+      p_plan_name: planName,
+      p_plan_price: Number(planPrice) || null,
+      p_is_promo: Boolean(isPromo)
+    });
+    return Array.isArray(res) ? res[0] : res;
+  } catch (err) {
+    if (!missingMigration019(err)) throw err;
+  }
+
+  // Fallback si la migración 019 todavía no se ha corrido en Supabase.
   const rows = await db.get('memberships', `student_id=eq.${studentUuid}&period=eq.${period}&status=neq.cancelled&select=*&order=created_at.desc`);
   const current = rows[0];
+  const existingPayments = await db.get('payments', `student_id=eq.${studentUuid}&period=eq.${period}&concept=eq.mensualidad&select=id,amount,membership_id`);
+  const paid = existingPayments.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const nextStatus = paid >= Number(planPrice) ? 'active' : 'past_due';
+
+  const linkUnlinkedPayments = async (membershipId) => {
+    if (existingPayments.some((row) => !row.membership_id)) {
+      await db.update('payments', `student_id=eq.${studentUuid}&period=eq.${period}&concept=eq.mensualidad&membership_id=is.null`, { membership_id: membershipId });
+    }
+  };
+
   if (!current) {
     const { start, end } = periodBounds(period);
     const [created] = await db.insert('memberships', {
-      student_id: studentUuid, plan_name: planName, price: planPrice, status: 'past_due', start_date: start, end_date: end, period
+      student_id: studentUuid,
+      plan_name: planName,
+      price: planPrice,
+      status: nextStatus,
+      start_date: start,
+      end_date: end,
+      period,
+      due_date: `${period}-05`
     });
+    await linkUnlinkedPayments(created.id);
     return created;
   }
-  if (current.plan_name === planName && Number(current.price) === Number(planPrice)) return current;
-  const paid = await db.get('payments', `student_id=eq.${studentUuid}&period=eq.${period}&select=id`);
-  if (paid.length) {
+  if (current.plan_name === planName && Number(current.price) === Number(planPrice)) {
+    if (current.status !== nextStatus) {
+      await db.update('memberships', `id=eq.${current.id}`, { status: nextStatus });
+    }
+    await linkUnlinkedPayments(current.id);
+    return { ...current, status: nextStatus };
+  }
+  const hasLinkedPayment = existingPayments.some((row) => row.membership_id === current.id);
+  if (hasLinkedPayment && !(isPromo && current.plan_name === planName)) {
     throw new Error(`Ya tiene registrado el pago de ${formatPeriodMonth(period)} con ${current.plan_name}. El cambio de plan se aplica desde el mes siguiente.`);
   }
-  const [updated] = await db.update('memberships', `id=eq.${current.id}`, { plan_name: planName, price: planPrice });
+  const [updated] = await db.update('memberships', `id=eq.${current.id}`, { plan_name: planName, price: planPrice, status: nextStatus });
+  await linkUnlinkedPayments(current.id);
   return updated;
 }
 
@@ -1202,13 +1246,13 @@ async function membershipForPeriod(studentUuid, period, planName, planPrice) {
  * Guarda una fila de «Completar datos». Solo toca lo que viene definido:
  * lastName, active (carné), plan del mes, clases y meses pagados.
  */
-export async function saveStudentAcademyData({ studentCardId, lastName, active, planName, planPrice, planPeriod, classIds, paidPeriods = [] }) {
+export async function saveStudentAcademyData({ studentCardId, lastName, active, planName, planPrice, planPeriod, isPromo = false, classIds, paidPeriods = [] }) {
   const studentUuid = await getProfileUuidByCard(studentCardId);
   if (!studentUuid) throw new Error(`No se encontró el alumno ${studentCardId}.`);
 
   if (lastName !== undefined) await db.update('profiles', `id=eq.${studentUuid}`, { last_name: lastName });
   if (active !== undefined) await db.update('cards', `student_id=eq.${studentUuid}`, { is_active: active });
-  if (planName && planPeriod) await membershipForPeriod(studentUuid, planPeriod, planName, planPrice);
+  if (planName && planPeriod) await membershipForPeriod(studentUuid, planPeriod, planName, planPrice, isPromo);
   if (classIds !== undefined) await syncRemoteEnrollments({ studentCardId, classIds });
 
   for (const period of paidPeriods) {
@@ -1216,11 +1260,12 @@ export async function saveStudentAcademyData({ studentCardId, lastName, active, 
     const existing = await db.get('payments', `student_id=eq.${studentUuid}&period=eq.${period}&concept=eq.mensualidad&select=amount`);
     const paid = existing.reduce((sum, row) => sum + Number(row.amount || 0), 0);
     if (existing.length) {
-      // Ya tiene pagos ese mes: si cubren la cuota no se toca nada (ni el plan del mes).
+      // Ya tiene pagos ese mes: si ya tiene mensualidad y cubren la cuota no se toca nada.
       const [current] = await db.get('memberships', `student_id=eq.${studentUuid}&period=eq.${period}&status=neq.cancelled&select=price&order=created_at.desc`);
-      if (!current || paid >= Number(current.price)) continue;
+      if (current && paid >= Number(current.price)) continue;
     }
-    const membership = await membershipForPeriod(studentUuid, period, planName, planPrice);
+    const usePromoHere = isPromo && period === planPeriod;
+    const membership = await membershipForPeriod(studentUuid, period, planName, planPrice, usePromoHere);
     const remaining = Math.round((Number(membership.price) - paid) * 100) / 100;
     if (remaining <= 0) continue;
     await db.rpc('register_payment_idempotent', {

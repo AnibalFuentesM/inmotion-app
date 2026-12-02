@@ -108,6 +108,13 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    `state.payments` es la mensualidad de un alumno en un mes: `amount` es la cuota,
    `abonos` los pagos y `paidAmount` su suma (`paidAmountOf`, `balanceOf`). Si el mes no tiene
    mensualidad, el pago la abre con el último plan del alumno (como «Abrir cobros»).
+   **Pagos sin plan y enlace posterior (migración 019, decidido por Mariano el 02/12/2026).**
+   El pago ya no depende de tener plan cargado: tanto `+ Registrar pago`, la pestaña
+   «Carga rápida» de Pagos (`renderQuickPaymentsTab`) y «Conciliar listados» aceptan pagos
+   de mensualidad con monto libre (`membership_id = null` en `payments`) aunque el alumno no
+   tenga plan. Luego, en «Completar datos», la app sugiere el plan según el monto pagado
+   (`suggestedPlanForAmount`) y `assign_student_plan_period` crea la mensualidad, enlaza los
+   pagos sueltos del mes y recalcula si ya quedó `active` (Pagado) o `past_due` (con saldo).
    Métodos: Transferencia, Efectivo, Tarjeta, VisaLink y Débito automático (`PAYMENT_METHODS`).
    **Conciliar listados** (ruta oculta `conciliar`, botón en Pagos): el día 5 la academia
    comparte los listados de VisaLink y de transferencias; se pegan desde Excel o se suben en

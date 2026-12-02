@@ -875,7 +875,7 @@ En `academy.js`: `import { track, trackScreen, startAnalytics, stopAnalytics, se
 | `song_requested` | pidió una canción | `class_id`, `mood_id` | `handleMusicSuggestionSubmit`, en el `.then` de `createSongRequest` |
 | `song_reviewed` | maestro acepta la canción o la devuelve a pendiente, o marca «me gusta» | `status` (`'accepted'` o `'pending'`), `liked` | los dos `reviewSongRequest(...)` del portal de maestro, al resolver |
 | `attendance_saved` | guardó una lista | `class_id`, `present`, `total`, `days_ago` (0 = hoy) | `handleAttendanceSubmit`, después de `syncSessionAttendances` |
-| `payment_registered` | registró un pago | `source`: `'registrar'`; `concept`: `'mensualidad'`; `method`; `amount`; `partial` (true si queda saldo) | `handlePaymentSubmit`, después de `syncRemotePayment`, **solo si** `!serverResult.isDuplicate` (un reintento no es un pago nuevo) |
+| `payment_registered` | registró un pago | `source`: `'registrar'` o `'carga_rapida'`; `concept`: `'mensualidad'`; `method`; `amount`; `partial` (true si queda saldo) | `handlePaymentSubmit` y `saveQuickPayRow`, después de `syncRemotePayment`, **solo si** `!serverResult.isDuplicate` (un reintento no es un pago nuevo) |
 | `payment_registered` | registró inscripción u otro cargo | `source`: `'registrar'`; `concept` (el que manda); `method`; `amount` | `handleExtraPaymentSubmit`, después de `registerExtraPayment` |
 | `payment_registered` | «Pagó …» en Completar datos | `source`: `'completar_datos'`; `count`: meses marcados | donde se llama `saveStudentAcademyData(...)` con `paidPeriods` no vacío |
 | `reconcile_registered` | registró filas en «Conciliar listados» | `rows`, `total_amount` | `registerReconcileItems`, al terminar |
