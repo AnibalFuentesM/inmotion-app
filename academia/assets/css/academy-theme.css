@@ -5155,6 +5155,9 @@ html[data-season="navidad"] .xm-snow {
   overflow: hidden;
   pointer-events: none;
 }
+/* En acceso la capa va fija: mide lo mismo que la ventana aunque la página sea más alta
+   y haga scroll, así los copos siempre salen por el borde de abajo de la pantalla. */
+html[data-season="navidad"] .access .xm-snow { position: fixed; }
 .xm-snow i {
   position: absolute;
   top: -12px;
@@ -5171,7 +5174,7 @@ html[data-season="navidad"] .xm-snow {
   opacity: var(--o);
   animation: xmSway var(--st) ease-in-out var(--sd) infinite alternate;
 }
-.xm-snow .z2 b { filter: blur(1px); }
+.xm-snow .z2 b { background: radial-gradient(circle, rgba(255, 255, 255, .95) 20%, rgba(255, 255, 255, 0) 70%); }
 @keyframes xmFall {
   from { transform: translate3d(0, 0, 0); }
   to { transform: translate3d(0, calc(100vh + 24px), 0); }

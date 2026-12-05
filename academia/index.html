@@ -102,6 +102,8 @@
               layer.appendChild(f);
             }
           });
+          // La intro se va a los 2.45 s: se quita su nieve para no dejar animaciones corriendo detrás.
+          setTimeout(function () { var l = document.querySelector('.intro .xm-snow'); if (l) l.remove(); }, 3000);
         })();
       </script>
       <p class="eyebrow" data-demo-only>Prototipo navegable · Datos demo</p>
