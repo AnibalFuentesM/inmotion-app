@@ -5122,7 +5122,7 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
 
 /* ---- Navidad (1 dic – 6 ene) ----
    El <head> de index.html pone html[data-season="navidad"] según la fecha de Guatemala.
-   Fuera de temporada nada de esto se ve. Los foquitos titilan dentro de los SVG de
+   Fuera de temporada nada de esto se ve. Los foquitos se apagan por turnos dentro de los SVG de
    assets/navidad/ (también con prefers-reduced-motion: ahí se quedan encendidos). */
 .xm-intro-deco,
 .xm-snow { display: none; }
