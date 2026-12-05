@@ -2,7 +2,7 @@
 
 Pedido por Mariano el 4/12/2026: en diciembre el logo de inicio y el ícono de la app llevan
 adornos (gorro de Santa, nieve en las letras, guirnalda con foquitos, acebo y destellos),
-tomando como referencia la imagen que mandó. Solo se animan los foquitos (titilan) y la nieve (cae); los destellos dorados quedan fijos.
+tomando como referencia la imagen que mandó. Solo se animan los foquitos y la nieve (cae); los destellos dorados quedan fijos. Los foquitos son tipo C9 (vidrio con reflejo y halo) y se apagan por turnos en tres grupos, como una serie de luces real (`xmChase`, 2.4 s).
 
 ## Cómo se enciende
 

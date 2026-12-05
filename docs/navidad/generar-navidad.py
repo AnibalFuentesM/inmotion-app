@@ -13,37 +13,58 @@ def ell(t):
     x, y = RX*math.cos(a), RY*math.sin(a)
     return CX + x*math.cos(r) - y*math.sin(r), CY + x*math.sin(r) + y*math.cos(r)
 
-# Tramo de la guirnalda: desde arriba-derecha (t=-75) en sentido horario hasta arriba-izquierda (t=200)
+# Tramo de la guirnalda: desde arriba-derecha (t=-70) en sentido horario hasta arriba-izquierda (t=205)
 T0, T1 = -70, 205
-COLORS = ['#ffd45c', '#47e07a', '#fff3c4', '#5cc8ff', '#ffb03b', '#47e07a']
+N_LIGHTS = 25
+# Colores de foco (vidrio encendido): cálido, ámbar, verde, azul, naranja
+COLORS = ['#fff0b8', '#ffb43a', '#41e27f', '#5ec2ff', '#ff7a45']
+DARK = ['#6b5a2a', '#6b4512', '#145e30', '#1d4f73', '#6e2c12']
+
+def light_ts():
+    return [T0 + (T1-T0)*(i+0.5)/N_LIGHTS for i in range(N_LIGHTS)]
+
+def normal(t):
+    return math.cos(math.radians(t)), math.sin(math.radians(t))
+
 def wire():
-    pts = []
-    n = 120
-    for i in range(n+1):
-        t = T0 + (T1-T0)*i/n
-        x, y = ell(t)
-        # leve ondulación del cable entre foquitos
-        k = 6*math.sin(math.radians((t-T0)*360/22))
-        nx, ny = math.cos(math.radians(t)), math.sin(math.radians(t))
-        pts.append((x+nx*k*0.3, y+ny*k))
-    return 'M' + ' L'.join(f'{x:.1f} {y:.1f}' for x, y in pts)
+    # El cable cuelga un poco hacia adentro entre foco y foco
+    ts = [T0] + light_ts() + [T1]
+    pts = [ell(t) for t in ts]
+    d = f'M{pts[0][0]:.1f} {pts[0][1]:.1f}'
+    for i in range(1, len(pts)):
+        (x0, y0), (x1, y1) = pts[i-1], pts[i]
+        tm = (ts[i-1] + ts[i]) / 2
+        nx, ny = normal(tm)
+        cx, cy = (x0+x1)/2 - nx*10, (y0+y1)/2 - ny*10
+        d += f' Q{cx:.1f} {cy:.1f} {x1:.1f} {y1:.1f}'
+    return d
+
+BULB = 'M-5.5 0 C-9.5 7 -9 17 0 25 C9 17 9.5 7 5.5 0Z'
+def light_defs():
+    g = []
+    for k, (c, dk) in enumerate(zip(COLORS, DARK)):
+        g.append(f'<radialGradient id="xmLit{k}" cx="38%" cy="32%" r="75%">'
+                 f'<stop offset="0" stop-color="#fff"/><stop offset=".28" stop-color="{c}"/>'
+                 f'<stop offset=".8" stop-color="{c}"/><stop offset="1" stop-color="{dk}"/></radialGradient>')
+        g.append(f'<radialGradient id="xmHalo{k}"><stop offset="0" stop-color="{c}" stop-opacity=".85"/>'
+                 f'<stop offset=".35" stop-color="{c}" stop-opacity=".35"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
+    return ''.join(g)
 
 def lights():
     out = []
-    n = 25
-    for i in range(n):
-        t = T0 + (T1-T0)*(i+0.5)/n
+    for i, t in enumerate(light_ts()):
         x, y = ell(t)
-        c = COLORS[i % len(COLORS)]
-        ang = t + 90  # tangente → el foco cuelga hacia afuera
-        rot = t - 90 + 180 if False else t + 90 - 90
-        d = (i*0.37) % 1.6
+        k = i % len(COLORS)
+        # Tres grupos que se apagan por turnos, como una serie de luces de verdad
+        d = -((i % 3) * 0.8 + (i * 0.13) % 0.25)
         out.append(
-          f'<g class="xm-light" style="--d:{d:.2f}s" transform="translate({x:.1f} {y:.1f}) rotate({t-90+180:.1f})">'
-          f'<circle class="xm-glow" r="15" fill="{c}" />'
-          f'<rect x="-4.5" y="-15" width="9" height="7" rx="1.5" fill="#2c4a2e" />'
-          f'<ellipse class="xm-bulb" cx="0" cy="0" rx="7.5" ry="10" fill="{c}" />'
-          f'<ellipse cx="-2.4" cy="-3" rx="2.2" ry="3.4" fill="#fff" opacity=".7" /></g>')
+          f'<g class="xm-light" style="--d:{d:.2f}s" transform="translate({x:.1f} {y:.1f}) rotate({t-90:.1f}) scale(1.15)">'
+          f'<circle class="xm-glow" cx="0" cy="13" r="30" fill="url(#xmHalo{k})"/>'
+          f'<path d="{BULB}" fill="{DARK[k]}"/>'
+          f'<path class="xm-bulb" d="{BULB}" fill="url(#xmLit{k})"/>'
+          f'<ellipse cx="-3" cy="8" rx="1.8" ry="4.5" fill="#fff" opacity=".75" transform="rotate(12 -3 8)"/>'
+          f'<rect x="-5.5" y="-7" width="11" height="9" rx="2" fill="#1f3a24"/>'
+          f'<path d="M-5.5 -3.5 H5.5 M-5.5 -0.5 H5.5" stroke="#3d6b45" stroke-width="1"/></g>')
     return '\n'.join(out)
 
 def holly(x, y, s=1.0, r=0):
@@ -111,22 +132,23 @@ def sparkles():
     pos = [(150,150,13),(1035,120,15),(1068,300,10),(118,380,11),(430,440,9),(860,440,12),(600,30,10),(985,415,9),(215,95,8),(760,40,8)]
     return ''.join(star(x,y,r,(i*0.53)%2.2) for i,(x,y,r) in enumerate(pos))
 
-DEFS = ('<defs><filter id="xmSoft" x="-20%" y="-50%" width="140%" height="200%">'
+DEFS = ('<defs>' + light_defs() + '<filter id="xmSoft" x="-20%" y="-50%" width="140%" height="200%">'
         '<feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#7f93ad" flood-opacity=".55"/></filter></defs>')
 
 def deco():
     return (DEFS + '<g class="xm-deco">'
-            f'<path class="xm-wire" d="{wire()}" fill="none" stroke="#1d3b22" stroke-width="3.5" stroke-linecap="round"/>'
+            f'<path class="xm-wire" d="{wire()}" fill="none" stroke="#10261a" stroke-width="4" stroke-linecap="round"/>'
+            f'<path d="{wire()}" fill="none" stroke="#2f5a3a" stroke-width="1.4" stroke-dasharray="6 5" stroke-linecap="round"/>'
             + lights() + holly(700, 72, 1.15, 8) + holly(178, 338, 1.0, -30) + hat() + snowcaps() + sparkles() + '</g>')
 
 STYLE = '''<style>
-.xm-glow { opacity: .3; }
-.xm-light .xm-bulb { opacity: .55; }
-.xm-light .xm-glow, .xm-light .xm-bulb { animation: xmTwinkle 1.6s ease-in-out var(--d, 0s) infinite alternate; }
+.xm-light .xm-glow, .xm-light .xm-bulb { animation: xmChase 2.4s ease-in-out var(--d, 0s) infinite; }
+.xm-light .xm-glow { transform-box: fill-box; transform-origin: center; animation-name: xmHalo; }
 .xm-spark { opacity: .9; }
-@keyframes xmTwinkle { 0%, 35% { opacity: .35; } 100% { opacity: 1; } }
+@keyframes xmChase { 0%, 52% { opacity: 1; } 62%, 88% { opacity: .12; } 100% { opacity: 1; } }
+@keyframes xmHalo { 0%, 52% { opacity: 1; transform: scale(1); } 62%, 88% { opacity: 0; transform: scale(.6); } 100% { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) {
-  .xm-light .xm-glow, .xm-light .xm-bulb { animation: none; opacity: .9; }
+  .xm-light .xm-glow, .xm-light .xm-bulb { animation: none; opacity: 1; transform: none; }
 }
 </style>'''
 VB = '40 -10 1080 480'
@@ -140,7 +162,7 @@ if __name__ == '__main__':
 def icon_svg(size=512):
     random.seed(7)
     dots = ''.join(f'<circle cx="{random.uniform(10,502):.0f}" cy="{random.uniform(10,502):.0f}" r="{random.choice([1.6,2.2,2.8,3.4])}" fill="#fff" opacity="{random.uniform(.35,.85):.2f}"/>' for _ in range(70))
-    static = '<style>.xm-glow{opacity:.55}.xm-bulb{opacity:1}.xm-spark{opacity:.9}</style>'
+    static = '<style>.xm-glow{opacity:1}.xm-bulb{opacity:1}.xm-spark{opacity:.9}</style>'
     w = 400; h = w*480/1080  # dentro de la zona segura de íconos maskable
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 512 512">'
             f'<rect width="512" height="512" fill="#0b0b0c"/>{dots}'
