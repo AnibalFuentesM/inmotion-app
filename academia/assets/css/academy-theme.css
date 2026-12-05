@@ -5119,3 +5119,83 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
     padding-top: 8px;
   }
 }
+
+/* ---- Navidad (1 dic – 6 ene) ----
+   El <head> de index.html pone html[data-season="navidad"] según la fecha de Guatemala.
+   Fuera de temporada nada de esto se ve. Los foquitos se apagan por turnos dentro de los SVG de
+   assets/navidad/ (también con prefers-reduced-motion: ahí se quedan encendidos). */
+.xm-intro-deco,
+.xm-snow { display: none; }
+
+html[data-season="navidad"] .intro-mark .xm-intro-deco {
+  /* Mismo sistema de coordenadas que el logo: el SVG de adornos es más grande
+     (viewBox 40 -10 1080 480 contra 90 37 983 412), así que se agranda y se corre. */
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 109.87%;
+  max-width: none;
+  transform: translate(-4.63%, -9.79%);
+  mix-blend-mode: normal;
+  pointer-events: none;
+  opacity: 0;
+  animation: xmDecoIn .45s ease 1.55s forwards;
+}
+@keyframes xmDecoIn { to { opacity: 1; } }
+
+html[data-season="navidad"] .access { position: relative; }
+html[data-season="navidad"] .access-card { z-index: 1; }
+html[data-season="navidad"] .xm-snow {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* En acceso la capa va fija: mide lo mismo que la ventana aunque la página sea más alta
+   y haga scroll, así los copos siempre salen por el borde de abajo de la pantalla. */
+html[data-season="navidad"] .access .xm-snow { position: fixed; }
+.xm-snow i {
+  position: absolute;
+  top: -12px;
+  left: var(--x);
+  will-change: transform;
+  animation: xmFall var(--t) linear var(--d) infinite;
+}
+.xm-snow b {
+  display: block;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 45%, rgba(255, 255, 255, 0) 72%);
+  opacity: var(--o);
+  animation: xmSway var(--st) ease-in-out var(--sd) infinite alternate;
+}
+.xm-snow .z2 b { background: radial-gradient(circle, rgba(255, 255, 255, .95) 20%, rgba(255, 255, 255, 0) 70%); }
+@keyframes xmFall {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(100vh + 24px), 0); }
+}
+@keyframes xmSway {
+  from { transform: translateX(calc(var(--sw) * -1)); }
+  to { transform: translateX(var(--sw)); }
+}
+
+html[data-season="navidad"] .access-logo {
+  height: 104px;
+  padding: 0;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Sin movimiento: la nieve queda quieta y los adornos aparecen sin fundido. */
+  .xm-snow i { animation: none; top: var(--y); }
+  .xm-snow b { animation: none; }
+  html[data-season="navidad"] .intro-mark .xm-intro-deco { animation: none; opacity: 1; }
+}
+@media (max-width: 600px) {
+  html[data-season="navidad"] .access-logo { height: 88px; margin-bottom: 18px; }
+}
