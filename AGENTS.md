@@ -165,6 +165,7 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - El tablero «Uso de la app» vive en el menú lateral de administración (`admin:analitica`).
     - Todo evento nuevo debe documentarse en la sección 5 de `docs/analitica/ESPECIFICACION.md`.
 16. **Comentarios de alumnos (migración 018).** Alumnos, encargados y maestros mandan comentarios desde la tarjeta «¿Cómo vamos?» en su Inicio (y desde «Mis datos y contraseña») vía `submit_feedback`, con opción anónima que no guarda autor ni nivel y llega al día siguiente. La bandeja «Comentarios» (`admin:comentarios`, solo menú lateral) es exclusiva de administración para filtrar, cambiar estado y responder dentro de la app (`feedback_inbox`, `feedback_update`). Los comentarios nunca se registran en la analítica de uso (017) para preservar el anonimato.
+17. **Navidad (1 dic – 6 ene).** El `<head>` de `academia/index.html` pone `html[data-season="navidad"]` por fecha de Guatemala y cambia ícono y manifest; el logo de acceso, los adornos de la intro y la nieve salen de `academia/assets/navidad/`. Se apaga solo. `?navidad=1`/`?navidad=0` para probar. Detalle en `docs/navidad.md`.
 
 ## Convenciones
 

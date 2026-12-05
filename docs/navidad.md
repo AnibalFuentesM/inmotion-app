@@ -1,0 +1,33 @@
+# Logo navideño (1 de diciembre – 6 de enero)
+
+Pedido por Mariano el 4/12/2026: en diciembre el logo de inicio y el ícono de la app llevan
+adornos (gorro de Santa, nieve en las letras, guirnalda con foquitos, acebo y destellos),
+tomando como referencia la imagen que mandó. Solo se animan los foquitos (titilan) y la nieve (cae).
+
+## Cómo se enciende
+
+- El `<head>` de `academia/index.html` (y el de `index.html`, solo para el ícono) calcula la
+  fecha en hora de Guatemala (UTC-6). Del 1/12 al 6/1 pone `html[data-season="navidad"]` y
+  cambia `manifest`, `apple-touch-icon` e `icon` por las versiones de `assets/icons/navidad/`.
+- Fuera de esas fechas no cambia nada y no se descarga ningún archivo navideño. No hace falta
+  otro deploy para quitarlo.
+- Para probar en cualquier fecha: `?navidad=1` (forzar) o `?navidad=0` (apagar).
+
+## Piezas
+
+| Pieza | Archivo |
+| --- | --- |
+| Logo de la pantalla de acceso | `academia/assets/navidad/inmotion-logo-navidad.svg` (logo + adornos) |
+| Adornos sobre la intro animada | `academia/assets/navidad/adornos-navidad.svg` (solo adornos; se superpone al SVG inline) |
+| Nieve que cae | `.xm-snow` en `index.html`, copos creados por el script junto a `.access-logo` |
+| Estilos | sección «Navidad» al final de `academia/assets/css/academy-theme.css` |
+| Íconos | `academia/assets/icons/navidad/` y `assets/icons/navidad/` (180, 192, 512) + `manifest-navidad.json` |
+| Generador | `docs/navidad/generar-navidad.py` |
+
+Con `prefers-reduced-motion` los foquitos quedan encendidos y la nieve quieta.
+
+## Límite del ícono instalado
+
+Un ícono ya instalado en la pantalla de inicio no siempre cambia solo: en iPhone queda el que
+había al «Agregar a inicio»; en Android Chrome puede tardar días en actualizarse (y al revés en
+enero). El ícono de la pestaña y las instalaciones nuevas sí cambian según la fecha.
