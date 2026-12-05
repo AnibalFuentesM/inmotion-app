@@ -1,7 +1,7 @@
 # Logo navideño (1 de diciembre – 6 de enero)
 
 Pedido por Mariano el 4/12/2026: en diciembre el logo de inicio y el ícono de la app llevan
-adornos (gorro de Santa, nieve en las letras, guirnalda con foquitos, acebo y destellos),
+adornos (gorro de Santa, nieve acumulada sobre las letras con su sombra y carámbanos en la T, guirnalda con foquitos, acebo y destellos),
 tomando como referencia la imagen que mandó. Solo se animan los foquitos y la nieve (cae); los destellos dorados quedan fijos. Los foquitos son tipo C9 (vidrio con reflejo y halo) y se apagan por turnos en tres grupos, como una serie de luces real (`xmChase`, 2.4 s).
 
 ## Cómo se enciende
@@ -19,7 +19,7 @@ tomando como referencia la imagen que mandó. Solo se animan los foquitos y la n
 | --- | --- |
 | Logo de la pantalla de acceso | `academia/assets/navidad/inmotion-logo-navidad.svg` (logo + adornos) |
 | Adornos sobre la intro animada | `academia/assets/navidad/adornos-navidad.svg` (solo adornos; se superpone al SVG inline) |
-| Nieve que cae | `.xm-snow` en `index.html`, copos creados por el script junto a `.access-logo` |
+| Nieve que cae | `.xm-snow` en `index.html`: 34 copos en tres planos (lejos, medio, cerca) creados por el script junto a `.access-logo`; cada copo cae (`xmFall`) y se mece de lado (`xmSway`); el ciclo empieza y termina fuera de la pantalla |
 | Estilos | sección «Navidad» al final de `academia/assets/css/academy-theme.css` |
 | Íconos | `academia/assets/icons/navidad/` y `assets/icons/navidad/` (180, 192, 512) + `manifest-navidad.json` |
 | Generador | `docs/navidad/generar-navidad.py` |

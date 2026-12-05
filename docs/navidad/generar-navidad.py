@@ -85,44 +85,81 @@ def hat():
             '<rect x="-44" y="-8" width="88" height="20" rx="10" fill="#fff"/>'
             '<rect x="-44" y="-8" width="88" height="7" rx="3.5" fill="#e9eef5"/></g>')
 
-def cap(x0, x1, ytop, bumps=3, drip=None, th=10):
-    # Copete de nieve: barra redondeada con bolitas que cuelgan
-    out = [f'<rect x="{x0-5:.1f}" y="{ytop-9:.1f}" width="{x1-x0+10:.1f}" height="14" rx="7"/>']
-    n = max(2, bumps+1)
-    for i in range(n):
-        x = x0 + (x1-x0)*i/(n-1)
-        r = 6.5 if i % 2 else 8
-        if drip is not None and i == drip+1: r = 7; out.append(f'<circle cx="{x:.1f}" cy="{ytop+11:.1f}" r="4.5"/>')
-        out.append(f'<circle cx="{x:.1f}" cy="{ytop+3:.1f}" r="{r}"/>')
+# ---- Nieve acumulada sobre las letras ----
+# Una capa que sigue el borde de arriba de cada letra: más gruesa donde la superficie es
+# plana o está arriba, y se adelgaza hasta cero hacia los lados, con un leve relieve.
+def _lump(i, n, amp=0.18, k=3.1):
+    return 1 + amp*math.sin(i*k) * math.sin(i*1.7 + 0.6)
+
+def flat_cap(x0, x1, ytop, h=8, over=3, icicles=()):
+    # Montículo sobre un tope plano (barra de la T, tope de la I y de la N)
+    n = 18
+    top = []
+    for i in range(n+1):
+        u = i/n
+        x = x0 - over + (x1 - x0 + 2*over)*u
+        prof = math.sin(math.pi*u) ** 0.6          # 0 en las orillas, 1 al centro
+        top.append((x, ytop + 1.5 - h*prof*_lump(i, n)))
+    d = f'M{x0-over:.1f} {ytop+2.5:.1f} ' + ' '.join(f'L{x:.1f} {y:.1f}' for x, y in top)
+    d += f' L{x1+over:.1f} {ytop+2.5:.1f} Q{(x0+x1)/2:.1f} {ytop+4:.1f} {x0-over:.1f} {ytop+2.5:.1f}Z'
+    out = [f'<path d="{d}"/>']
+    for (ix, ybot, ln) in icicles:                  # carámbanos bajo la barra
+        out.append(f'<path d="M{ix-2.6:.1f} {ybot:.1f} Q{ix:.1f} {ybot+ln*0.4:.1f} {ix:.1f} {ybot+ln:.1f} Q{ix+0.4:.1f} {ybot+ln*0.4:.1f} {ix+2.6:.1f} {ybot:.1f}Z" fill="#eef5ff" opacity=".9"/>')
     return ''.join(out)
 
-def arc_cap(cx, cy, r, a0, a1, th=11):
-    # Nieve sobre la parte de arriba de una O: bolitas sobre el arco
-    p0 = (cx + (r-3)*math.cos(math.radians(a0+6)), cy + (r-3)*math.sin(math.radians(a0+6)))
-    p1 = (cx + (r-3)*math.cos(math.radians(a1-6)), cy + (r-3)*math.sin(math.radians(a1-6)))
-    out = [f'<path d="M{p0[0]:.1f} {p0[1]:.1f} A{r-3} {r-3} 0 0 1 {p1[0]:.1f} {p1[1]:.1f}" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round"/>']
-    n = 9
-    for i in range(n):
-        a = math.radians(a0 + (a1-a0)*i/(n-1))
-        rr = [9, 11, 8.5, 12, 9.5][i % 5]
-        if i in (0, n-1): rr = 7
-        out.append(f'<circle cx="{cx + (r-4)*math.cos(a):.1f}" cy="{cy + (r-4)*math.sin(a):.1f}" r="{rr}"/>')
-    a = math.radians((a0+a1)/2 + 18)
-    out.append(f'<circle cx="{cx + (r-14)*math.cos(a):.1f}" cy="{cy + (r-14)*math.sin(a):.1f}" r="5"/>')
-    return ''.join(out)
+def arc_cap(cx, cy, r, h=11, spread=68):
+    # Media luna sobre una O: gruesa arriba, cero a ±spread grados del tope
+    n = 36
+    outer, inner = [], []
+    for i in range(n+1):
+        a = -90 - spread + 2*spread*i/n
+        w = math.cos(math.radians((a + 90) * 90 / spread)) ** 1.4
+        hh = h * w * _lump(i, n, .14, 2.3)
+        ra = math.radians(a)
+        outer.append((cx + (r + hh)*math.cos(ra), cy + (r + hh)*math.sin(ra)))
+        inner.append((cx + (r - 3)*math.cos(ra), cy + (r - 3)*math.sin(ra)))
+    d = 'M' + ' L'.join(f'{x:.1f} {y:.1f}' for x, y in outer)
+    d += ' L' + ' L'.join(f'{x:.1f} {y:.1f}' for x, y in reversed(inner)) + 'Z'
+    return f'<path d="{d}"/>'
+
+def peak_cap(apex, left, right, reach=0.2, h=6.5):
+    # Capa en el pico de la M: sigue las dos laderas y se adelgaza hacia abajo
+    ax, ay = apex
+    def side(p, sign):
+        px, py = p
+        dx, dy = px-ax, py-ay
+        L = math.hypot(dx, dy); ux, uy = dx/L, dy/L
+        nx, ny = uy*sign, -ux*sign                  # normal hacia afuera
+        pts = []
+        for i in range(10, -1, -1) if sign < 0 else range(0, 11):
+            u = i/10
+            t = reach*L*u
+            th = h*(1-u)**1.3
+            pts.append((ax+ux*t+nx*th, ay+uy*t+ny*th, ax+ux*t, ay+uy*t))
+        return pts
+    l = side(left, -1)   # de la punta de abajo hacia el pico
+    r = side(right, 1)
+    outer = [(x, y) for x, y, _, _ in l] + [(ax, ay - h*1.05)] + [(x, y) for x, y, _, _ in r]
+    inner = [(bx, by + 2) for _, _, bx, by in reversed(r)] + [(bx, by + 2) for _, _, bx, by in reversed(l)]
+    d = 'M' + ' L'.join(f'{x:.1f} {y:.1f}' for x, y in outer + inner) + 'Z'
+    return f'<path d="{d}"/>'
 
 def snowcaps():
     s = [
-        cap(258, 280, 153, 1, 0, 9),     # M pico izq
-        cap(346, 368, 155, 1, None, 9),     # M pico der
-        arc_cap(459.5, 220.5, 68, -150, -30),  # O
-        cap(536, 616, 156, 5, 2, 9),     # T
-        cap(633, 645, 153, 1, None, 8),     # I
-        arc_cap(734.5, 220.5, 68, -150, -30),  # O
-        cap(821, 834, 156, 1, None, 8),     # N izq
-        cap(909, 922, 155, 1, 0, 8),     # N der
+        peak_cap((268, 153.5), (241.5, 285), (313, 258), .22, 10),     # M pico izq
+        peak_cap((356, 155), (313, 258), (382.5, 285), .22, 10),       # M pico der
+        arc_cap(459.5, 220.5, 68, 16, 66),                            # O
+        flat_cap(535, 616.5, 155.5, 13, 4, [(552, 166.5, 9), (598, 166.5, 6)]),  # T
+        flat_cap(633.5, 645.5, 152.5, 11, 4),                # I
+        arc_cap(734.5, 220.5, 68, 16, 66),                            # O
+        flat_cap(822.5, 833.5, 157.5, 10, 4),              # N izq
+        flat_cap(910.5, 921.5, 154, 11, 4),                  # N der
     ]
-    return '<g class="xm-snowcaps" fill="#fff" filter="url(#xmSoft)">' + ''.join(s) + '</g>'
+    body = ''.join(s).replace(' stroke="url(#xmSnow)"', '')
+    # Debajo, la misma nieve corrida 3 px en gris azulado: marca dónde la nieve se apoya en la letra
+    return ('<g class="xm-snowcaps"><defs><g id="xmCaps">' + body + '</g></defs>'
+            '<use href="#xmCaps" fill="#9fb3cb" transform="translate(0 3)" opacity=".9"/>'
+            '<use href="#xmCaps" fill="url(#xmSnow)" stroke="url(#xmSnow)" stroke-width="2" stroke-linejoin="round" filter="url(#xmSoft)"/></g>')
 
 def star(x, y, r, d):
     p = f'M0 {-r} C{r*.15} {-r*.15} {r*.15} {-r*.15} {r} 0 C{r*.15} {r*.15} {r*.15} {r*.15} 0 {r} C{-r*.15} {r*.15} {-r*.15} {r*.15} {-r} 0 C{-r*.15} {-r*.15} {-r*.15} {-r*.15} 0 {-r}Z'
@@ -132,7 +169,9 @@ def sparkles():
     pos = [(150,150,13),(1035,120,15),(1068,300,10),(118,380,11),(430,440,9),(860,440,12),(600,30,10),(985,415,9),(215,95,8),(760,40,8)]
     return ''.join(star(x,y,r,(i*0.53)%2.2) for i,(x,y,r) in enumerate(pos))
 
-DEFS = ('<defs>' + light_defs() + '<filter id="xmSoft" x="-20%" y="-50%" width="140%" height="200%">'
+DEFS = ('<defs>' + light_defs() + '<linearGradient id="xmSnow" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f4f8fc"/><stop offset="1" stop-color="#d9e4f0"/></linearGradient>'
+        '<filter id="xmSoft" x="-20%" y="-50%" width="140%" height="200%">'
         '<feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#7f93ad" flood-opacity=".55"/></filter></defs>')
 
 def deco():

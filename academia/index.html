@@ -84,12 +84,21 @@
           if (document.documentElement.dataset.season !== 'navidad') return;
           document.querySelector('.access-logo').src = './assets/navidad/inmotion-logo-navidad.svg';
           document.querySelector('.xm-intro-deco').src = './assets/navidad/adornos-navidad.svg';
+          // Copos en tres planos: los lejanos son chicos, lentos y tenues; los cercanos, grandes y
+          // un poco desenfocados. Cada copo cae (i) y se mece de lado (b); el ciclo arranca y
+          // termina fuera de la pantalla, así el loop no se nota.
           document.querySelectorAll('.xm-snow').forEach(function (layer) {
-            for (var i = 0; i < 26; i++) {
-              var f = document.createElement('i'), r = Math.random;
-              f.style.cssText = '--x:' + (r() * 100).toFixed(1) + '%;--y:' + (r() * 100).toFixed(1) + '%;--s:' + (2 + r() * 4).toFixed(1) +
-                'px;--o:' + (0.35 + r() * 0.5).toFixed(2) + ';--t:' + (7 + r() * 7).toFixed(1) + 's;--d:-' + (r() * 14).toFixed(1) +
-                's;--drift:' + (r() * 60 - 30).toFixed(0) + 'px';
+            var r = Math.random;
+            for (var n = 0; n < 34; n++) {
+              var z = n < 16 ? 0 : n < 28 ? 1 : 2;
+              var size = [1.6, 3, 4.8][z] + r() * [1, 1.4, 1.8][z];
+              var fall = [16, 11, 8][z] + r() * 4;
+              var f = document.createElement('i'), b = document.createElement('b');
+              f.className = 'z' + z;
+              f.style.cssText = '--x:' + (r() * 100).toFixed(1) + '%;--y:' + (r() * 100).toFixed(1) + '%;--s:' + size.toFixed(1) +
+                'px;--o:' + ([0.45, 0.7, 0.9][z] - r() * 0.15).toFixed(2) + ';--t:' + fall.toFixed(1) + 's;--d:-' + (r() * fall).toFixed(1) + 's';
+              b.style.cssText = '--sw:' + (6 + r() * 14).toFixed(0) + 'px;--st:' + (2.5 + r() * 2.5).toFixed(1) + 's;--sd:-' + (r() * 5).toFixed(1) + 's';
+              f.appendChild(b);
               layer.appendChild(f);
             }
           });

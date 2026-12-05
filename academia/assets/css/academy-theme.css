@@ -5157,19 +5157,28 @@ html[data-season="navidad"] .xm-snow {
 }
 .xm-snow i {
   position: absolute;
-  top: -8px;
+  top: -12px;
   left: var(--x);
-  width: var(--s);
-  height: var(--s);
-  border-radius: 50%;
-  background: #fff;
-  opacity: var(--o);
   will-change: transform;
   animation: xmFall var(--t) linear var(--d) infinite;
 }
+.xm-snow b {
+  display: block;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 45%, rgba(255, 255, 255, 0) 72%);
+  opacity: var(--o);
+  animation: xmSway var(--st) ease-in-out var(--sd) infinite alternate;
+}
+.xm-snow .z2 b { filter: blur(1px); }
 @keyframes xmFall {
   from { transform: translate3d(0, 0, 0); }
-  to { transform: translate3d(var(--drift), 105vh, 0); }
+  to { transform: translate3d(0, calc(100vh + 24px), 0); }
+}
+@keyframes xmSway {
+  from { transform: translateX(calc(var(--sw) * -1)); }
+  to { transform: translateX(var(--sw)); }
 }
 
 html[data-season="navidad"] .access-logo {
@@ -5181,6 +5190,7 @@ html[data-season="navidad"] .access-logo {
 @media (prefers-reduced-motion: reduce) {
   /* Sin movimiento: la nieve queda quieta y los adornos aparecen sin fundido. */
   .xm-snow i { animation: none; top: var(--y); }
+  .xm-snow b { animation: none; }
   html[data-season="navidad"] .intro-mark .xm-intro-deco { animation: none; opacity: 1; }
 }
 @media (max-width: 600px) {
