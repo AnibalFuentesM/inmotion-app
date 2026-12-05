@@ -8,7 +8,7 @@ tomando como referencia la imagen que mandó. Solo se animan los foquitos (titil
 
 - El `<head>` de `academia/index.html` (y el de `index.html`, solo para el ícono) calcula la
   fecha en hora de Guatemala (UTC-6). Del 1/12 al 6/1 pone `html[data-season="navidad"]` y
-  cambia `manifest`, `apple-touch-icon` e `icon` por las versiones de `assets/icons/navidad/`.
+  cambia `manifest` por `manifest-navidad.json` y `apple-touch-icon` e `icon` por los de `assets/icons/navidad/`.
 - Fuera de esas fechas no cambia nada y no se descarga ningún archivo navideño. No hace falta
   otro deploy para quitarlo.
 - Para probar en cualquier fecha: `?navidad=1` (forzar) o `?navidad=0` (apagar).
@@ -23,6 +23,10 @@ tomando como referencia la imagen que mandó. Solo se animan los foquitos (titil
 | Estilos | sección «Navidad» al final de `academia/assets/css/academy-theme.css` |
 | Íconos | `academia/assets/icons/navidad/` y `assets/icons/navidad/` (180, 192, 512) + `manifest-navidad.json` |
 | Generador | `docs/navidad/generar-navidad.py` |
+
+Íconos: `python3 docs/navidad/generar-navidad.py icon > /tmp/icon.svg`, capturarlo a 512×512
+(Chrome/Playwright) y reducir con ImageMagick a 192 y 180 (`convert … -resize 192x192 -strip`);
+`apple-touch-icon.png` es copia del de 180. Los mismos PNG van en `academia/` y en la raíz.
 
 Con `prefers-reduced-motion` los foquitos quedan encendidos y la nieve quieta.
 

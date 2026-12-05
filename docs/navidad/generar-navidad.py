@@ -141,7 +141,7 @@ def icon_svg(size=512):
     random.seed(7)
     dots = ''.join(f'<circle cx="{random.uniform(10,502):.0f}" cy="{random.uniform(10,502):.0f}" r="{random.choice([1.6,2.2,2.8,3.4])}" fill="#fff" opacity="{random.uniform(.35,.85):.2f}"/>' for _ in range(70))
     static = '<style>.xm-glow{opacity:.55}.xm-bulb{opacity:1}.xm-spark{opacity:.9}</style>'
-    w = 440; h = w*480/1080
+    w = 400; h = w*480/1080  # dentro de la zona segura de íconos maskable
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 512 512">'
             f'<rect width="512" height="512" fill="#0b0b0c"/>{dots}'
             f'<svg x="{(512-w)/2:.1f}" y="{(512-h)/2+6:.1f}" width="{w}" height="{h:.1f}" viewBox="{VB}">{static}{logo_inner}{deco()}</svg></svg>')
