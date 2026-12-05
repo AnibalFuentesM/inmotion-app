@@ -408,6 +408,65 @@
   box-shadow: 0 0 0 3px rgba(226, 12, 20, 0.15);
   background: #fff;
 }
+.field > label {
+  color: var(--muted);
+  font-size: .72rem;
+  font-weight: 700;
+}
+.password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.password-field input {
+  padding-inline-end: 50px;
+}
+.password-field input::-ms-reveal,
+.password-field input::-ms-clear {
+  display: none;
+}
+.password-toggle {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.password-toggle:hover {
+  color: var(--ink);
+  background: rgba(16, 16, 20, 0.05);
+}
+.password-toggle[aria-pressed="true"] {
+  color: var(--red);
+}
+.password-toggle:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+.password-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.password-toggle .icon-eye-off { display: none; }
+.password-toggle[aria-pressed="true"] .icon-eye { display: none; }
+.password-toggle[aria-pressed="true"] .icon-eye-off { display: block; }
 
 /* ---- Superficies ---- */
 .class-card,
@@ -4193,13 +4252,15 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
 }
 @media (max-width: 768px) {
   .data-entry-bar { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
   .data-entry-table .data-table td[data-label="Alumno"] { display: block; }
   .data-entry-input { max-width: none; }
   .data-entry-select[data-dd-field] { min-width: 0; }
   .data-entry-table .data-table td[data-label="Clase"]::before { content: attr(data-label); }
   .data-entry-table .data-table td[data-label="Plan"],
   .data-entry-table .data-table td[data-label="Clase"],
-  .data-entry-table .data-table td[data-label="Pago"] { display: grid; grid-template-columns: 64px 1fr; text-align: left; padding: 4px 0; }
+  .data-entry-table .data-table td[data-label="Pago"] { display: grid; grid-template-columns: 64px minmax(0, 1fr); text-align: left; padding: 4px 0; }
   .data-entry-table .data-table td[data-label="Guardar"]::before { content: none; }
   .data-entry-table .data-table td[data-label="Guardar"] { justify-content: flex-end; padding-top: 10px; }
   .data-entry-table .data-table tr.is-row-dirty { border-color: var(--red); }
@@ -4947,4 +5008,201 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
 @media (max-width: 600px) {
   .feedback-summary-grid { grid-template-columns: 1fr; }
   .feedback-topic-select { width: 100%; min-width: 0; }
+}
+
+/* Pagos sin plan, carga rápida y sugerencias en Completar datos */
+.quick-amount-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.quick-amount-chips .filter-chip {
+  padding: 6px 10px;
+  font-size: .8rem;
+}
+.quick-fill-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid #d9dbe0;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.quick-fill-btn:hover {
+  border-color: var(--red);
+  color: var(--red);
+}
+.data-entry-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--red);
+  font-weight: 600;
+}
+.data-entry-promo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: .8rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.data-entry-promo input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--red);
+}
+.quick-pay-table .quick-pay-input,
+.quick-pay-table .quick-pay-ref {
+  margin-top: 0;
+  max-width: 150px;
+}
+.quick-pay-table .data-entry-select {
+  min-width: 145px;
+}
+.main-content,
+.main-content > .section,
+.main-content .surface-card,
+.data-entry-bar {
+  min-width: 0;
+  max-width: 100%;
+}
+.data-entry-bar {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .quick-pay-table {
+    overflow: visible;
+    max-width: 100%;
+  }
+  .quick-pay-table .data-table,
+  .quick-pay-table .data-table tbody,
+  .quick-pay-table .data-table tr {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  .quick-pay-table .quick-pay-input,
+  .quick-pay-table .quick-pay-ref,
+  .quick-pay-table .data-entry-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Alumno"] {
+    display: block;
+    min-width: 0;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Alumno"] .person-cell > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Monto (Q)"],
+  .data-entry-table.quick-pay-table .data-table td[data-label="Método"],
+  .data-entry-table.quick-pay-table .data-table td[data-label="Referencia"] {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    text-align: left;
+    padding: 4px 0;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Monto (Q)"] .quick-fill-btn {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 2px;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Guardar"]::before {
+    content: none;
+  }
+  .data-entry-table.quick-pay-table .data-table td[data-label="Guardar"] {
+    justify-content: flex-end;
+    padding-top: 8px;
+  }
+}
+
+/* ---- Navidad (1 dic – 6 ene) ----
+   El <head> de index.html pone html[data-season="navidad"] según la fecha de Guatemala.
+   Fuera de temporada nada de esto se ve. Los foquitos se apagan por turnos dentro de los SVG de
+   assets/navidad/ (también con prefers-reduced-motion: ahí se quedan encendidos). */
+.xm-intro-deco,
+.xm-snow { display: none; }
+
+html[data-season="navidad"] .intro-mark .xm-intro-deco {
+  /* Mismo sistema de coordenadas que el logo: el SVG de adornos es más grande
+     (viewBox 40 -10 1080 480 contra 90 37 983 412), así que se agranda y se corre. */
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 109.87%;
+  max-width: none;
+  transform: translate(-4.63%, -9.79%);
+  mix-blend-mode: normal;
+  pointer-events: none;
+  opacity: 0;
+  animation: xmDecoIn .45s ease 1.55s forwards;
+}
+@keyframes xmDecoIn { to { opacity: 1; } }
+
+html[data-season="navidad"] .access { position: relative; }
+html[data-season="navidad"] .access-card { z-index: 1; }
+html[data-season="navidad"] .xm-snow {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* En acceso la capa va fija: mide lo mismo que la ventana aunque la página sea más alta
+   y haga scroll, así los copos siempre salen por el borde de abajo de la pantalla. */
+html[data-season="navidad"] .access .xm-snow { position: fixed; }
+.xm-snow i {
+  position: absolute;
+  top: -12px;
+  left: var(--x);
+  will-change: transform;
+  animation: xmFall var(--t) linear var(--d) infinite;
+}
+.xm-snow b {
+  display: block;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 45%, rgba(255, 255, 255, 0) 72%);
+  opacity: var(--o);
+  animation: xmSway var(--st) ease-in-out var(--sd) infinite alternate;
+}
+.xm-snow .z2 b { background: radial-gradient(circle, rgba(255, 255, 255, .95) 20%, rgba(255, 255, 255, 0) 70%); }
+@keyframes xmFall {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(100vh + 24px), 0); }
+}
+@keyframes xmSway {
+  from { transform: translateX(calc(var(--sw) * -1)); }
+  to { transform: translateX(var(--sw)); }
+}
+
+html[data-season="navidad"] .access-logo {
+  height: 104px;
+  padding: 0;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Sin movimiento: la nieve queda quieta y los adornos aparecen sin fundido. */
+  .xm-snow i { animation: none; top: var(--y); }
+  .xm-snow b { animation: none; }
+  html[data-season="navidad"] .intro-mark .xm-intro-deco { animation: none; opacity: 1; }
+}
+@media (max-width: 600px) {
+  html[data-season="navidad"] .access-logo { height: 88px; margin-bottom: 18px; }
 }

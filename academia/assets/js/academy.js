@@ -2192,6 +2192,59 @@ function icon(name) {
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.home}</svg>`;
 }
 
+/** Builds a password input field with an accessible visibility toggle button. */
+function passwordFieldMarkup({ id, name, label, autocomplete = 'current-password', minlength = 0, required = false, placeholder = '' }) {
+  const safeId = escapeHtml(id);
+  const attrs = [
+    'class="input"',
+    `id="${safeId}"`,
+    'type="password"',
+    `name="${escapeHtml(name)}"`,
+    required ? 'required' : '',
+    minlength ? `minlength="${Number(minlength)}"` : '',
+    autocomplete ? `autocomplete="${escapeHtml(autocomplete)}"` : '',
+    placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ''
+  ].filter(Boolean).join(' ');
+  return `
+    <div class="field">
+      <label for="${safeId}">${escapeHtml(label)}</label>
+      <div class="password-field">
+        <input ${attrs} />
+        <button type="button" class="password-toggle" aria-pressed="false" aria-label="Mostrar contraseña" aria-controls="${safeId}">
+          <svg class="icon-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.8" /></svg>
+          <svg class="icon-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10 10a2.83 2.83 0 0 0 4 4" /><path d="M9.9 6.2A10.2 10.2 0 0 1 12 6c6 0 9.5 6 9.5 6a16.8 16.8 0 0 1-3.6 4.4" /><path d="M6.6 7.4C4.1 9.1 2.5 12 2.5 12s3.5 6 9.5 6c1.6 0 3-.4 4.3-1" /></svg>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+/** Resets all revealed password fields inside root back to masked state. */
+function resetPasswordToggles(root = document) {
+  root.querySelectorAll('.password-field').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    const toggle = wrap.querySelector('.password-toggle');
+    if (input) input.type = 'password';
+    if (toggle) toggle.setAttribute('aria-pressed', 'false');
+  });
+}
+
+document.addEventListener('click', (event) => {
+  const toggle = event.target.closest?.('.password-toggle');
+  if (!toggle) return;
+  const input = toggle.closest('.password-field')?.querySelector('input');
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+});
+
+document.addEventListener('reset', (event) => {
+  if (event.target instanceof HTMLFormElement) {
+    resetPasswordToggles(event.target);
+  }
+});
+
 function routeFeatureEnabled(options = {}) {
   if (options.feature === 'attendance') return ATTENDANCE_ENABLED;
   if (options.feature === 'classList') return CLASS_LIST_ENABLED;
@@ -4156,6 +4209,9 @@ function adminPaymentRows(payments = state.payments, empty = null) {
 
     let actionMarkup = '';
     const abonoText = abonoSummary(item);
+    const noPlanTag = (item.withoutPlan || (isSupabaseConnected && !student?.plan && !item.membershipId))
+      ? '<small class="payment-abono">Sin plan asignado</small>'
+      : '';
     if (isPaid) {
       actionMarkup = `<button class="table-action" type="button" data-receipt="${escapeHtml(item.id)}" aria-label="Comprobante de ${escapeHtml(item.student)}, ${escapeHtml(item.month)}">Comprobante</button>`;
     } else {
@@ -4175,7 +4231,7 @@ function adminPaymentRows(payments = state.payments, empty = null) {
     <tr data-payment-row="${escapeHtml(item.id)}">
       <td data-label="Alumno"><div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(initials(item.student))}</span><span><strong>${escapeHtml(item.student)}</strong><small>${escapeHtml(item.studentId)}</small></span></div></td>
       <td data-label="Mes">${escapeHtml(item.month)}</td>
-      <td data-label="Monto"><strong>Q ${escapeHtml(formatAmount(isPaid ? paidAmountOf(item) : item.amount))}</strong>${abonoText ? `<small class="payment-abono">${escapeHtml(abonoText)}</small>` : ''}</td>
+      <td data-label="Monto"><strong>Q ${escapeHtml(formatAmount(isPaid ? paidAmountOf(item) : item.amount))}</strong>${abonoText ? `<small class="payment-abono">${escapeHtml(abonoText)}</small>` : noPlanTag}</td>
       <td data-label="Método">${escapeHtml(abonoText ? `Abono · ${abonosMethodLabel(abonosOf(item))}` : item.method)}</td>
       <td data-label="Estado"><span class="status-pill ${item.status === 'Pagado' ? 'is-paid' : (paymentStatus(item) === 'En mora' ? 'is-mora' : 'is-due')}">${escapeHtml(paymentStatus(item))}</span></td>
       <td data-label="Acción">${actionMarkup}</td>
@@ -4212,8 +4268,11 @@ function studentRows(students = null) {
     } else {
       // En modo conectado el estado sale de los mismos pagos que ve la pestaña Pagos
       // (antes una membresía activa salía «Al día» aquí y «Pendiente» allá).
-      const status = isSupabaseConnected ? (student.plan ? studentPaymentStatus(student.id) : 'Sin plan') : (student.paymentStatus || studentPaymentStatus(student.id));
-      const pillClass = (status === 'Al día' || status === 'Pagado')
+      const hasPaidThisMonth = monthlyPaymentFor(student.id)?.status === 'Pagado';
+      const status = isSupabaseConnected
+        ? (student.plan ? studentPaymentStatus(student.id) : (hasPaidThisMonth ? 'Pagado · sin plan' : 'Sin plan'))
+        : (student.paymentStatus || studentPaymentStatus(student.id));
+      const pillClass = (status === 'Al día' || status === 'Pagado' || status === 'Pagado · sin plan')
         ? 'is-paid'
         : (status === 'En mora')
         ? 'is-mora'
@@ -4464,6 +4523,29 @@ function classGroupLabel(group) {
   return `${group.name.replace(' Salsa y Bachata', '')} · ${days} ${group.time}`;
 }
 
+// Busca si un monto exacto corresponde a un único plan del catálogo.
+function suggestedPlanForAmount(amount) {
+  const target = toCents(amount);
+  if (!Number.isFinite(target) || target <= 0) return null;
+  const matches = membershipPlans.filter((plan) => Number.isFinite(plan.price) && toCents(plan.price) === target);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// Pago ya registrado para un alumno sin plan (prioriza el mes actual, luego el más reciente).
+function paidInfoForAcademyData(studentId) {
+  const current = monthKey(TODAY);
+  const candidates = state.payments
+    .filter((item) => item.studentId === studentId && paidAmountOf(item) > 0)
+    .sort((a, b) => (a.period === current ? -1 : b.period === current ? 1 : String(b.period).localeCompare(String(a.period))));
+  const pay = candidates[0];
+  if (!pay) return null;
+  const totalPaid = paidAmountOf(pay);
+  const matchedPlan = suggestedPlanForAmount(totalPaid);
+  const paidOtherMonths = state.payments.some((item) => item.studentId === studentId && item.period !== pay.period && paidAmountOf(item) > 0);
+  const isPromoAmount = sameAmount(totalPaid, SCHEDULE_FEES.newStudentFirstMonth) && !paidOtherMonths;
+  return { period: pay.period, totalPaid, matchedPlan, isPromoAmount };
+}
+
 function academyDataInitial(student) {
   const gone = studentLifecycleStatus(student) !== 'active';
   const plan = membershipPlans.find((item) => item.planName === student.plan);
@@ -4477,7 +4559,9 @@ function academyDataInitial(student) {
     .map((item) => item.period)
     .sort()
     .pop() || '';
-  return { lastName: student.lastName || '', planId, groupKey: group?.key || '', paidThrough };
+  const memCurrent = (student.memberships || []).find((m) => (m.period === current || m.start_date?.slice(0, 7) === current) && m.status !== 'cancelled');
+  const isPromo = Boolean(memCurrent && sameAmount(memCurrent.price, SCHEDULE_FEES.newStudentFirstMonth));
+  return { lastName: student.lastName || '', planId, groupKey: group?.key || '', paidThrough, isPromo };
 }
 
 function academyDataDraft(student) {
@@ -4491,7 +4575,8 @@ function academyDataDirty(student) {
   return draft.lastName.trim() !== initial.lastName
     || draft.planId !== initial.planId
     || (singleClassPlan(draft.planId) && draft.groupKey !== initial.groupKey)
-    || draft.paidThrough !== initial.paidThrough;
+    || draft.paidThrough !== initial.paidThrough
+    || Boolean(draft.isPromo) !== Boolean(initial.isPromo);
 }
 
 function academyDataMissing(student) {
@@ -4517,6 +4602,17 @@ function academyDataRow(student) {
   const plan = membershipPlans.find((item) => item.id === draft.planId);
   const minPaid = academyDataInitial(student).paidThrough;
   const payOptions = [['', `Debe ${periodName(current)}`], [current, `Pagó ${periodName(current)}`], [addMonths(current, 1), `Pagó hasta ${periodName(addMonths(current, 1)).slice(0, 3).toLowerCase()}.`], [addMonths(current, 2), `Pagó hasta ${periodName(addMonths(current, 2)).slice(0, 3).toLowerCase()}.`]];
+  const paidInfo = !student.plan ? paidInfoForAcademyData(student.id) : null;
+  const paidHint = paidInfo
+    ? `<small class="data-entry-hint">Pagó Q ${escapeHtml(formatAmount(paidInfo.totalPaid))} en ${escapeHtml(periodName(paidInfo.period).slice(0, 3).toLowerCase())}.${paidInfo.isPromoAmount ? ' · ¿Promo Q250?' : ''}</small>`
+    : '';
+  const planSuggestion = paidInfo?.matchedPlan && !draft.planId
+    ? `<button class="quick-fill-btn" type="button" data-dd-apply-plan="${id}" data-plan-id="${escapeHtml(paidInfo.matchedPlan.id)}">Usar ${escapeHtml(paidInfo.matchedPlan.planName)}</button>`
+    : '';
+  const showPromoCheck = Boolean(plan && !student.plan && (paidInfo?.isPromoAmount || (!paidInfo && isNewStudentForPromo(student.id))));
+  const promoCheck = showPromoCheck
+    ? `<label class="data-entry-promo"><input type="checkbox" data-dd-field="isPromo" data-dd-id="${id}" ${draft.isPromo ? 'checked' : ''} /> <span>Promo Q ${escapeHtml(formatAmount(SCHEDULE_FEES.newStudentFirstMonth))} (1er mes)</span></label>`
+    : '';
   let classCell = '<span class="payment-meta">—</span>';
   if (plan && singleClassPlan(plan.id)) {
     classCell = `<select class="data-entry-select" data-dd-field="groupKey" data-dd-id="${id}" aria-label="Clase de ${escapeHtml(firstName)}">
@@ -4536,7 +4632,7 @@ function academyDataRow(student) {
   return `
     <tr data-dd-row="${id}" class="${dirty ? 'is-row-dirty' : ''}">
       <td data-label="Alumno">
-        <div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(initials(student.name))}</span><span><strong>${escapeHtml(firstName)}</strong><small>${escapeHtml(student.phone)}${student.level && student.level !== 'Sin nivel' ? ` · ${escapeHtml(student.level)}` : ''}</small></span></div>
+        <div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(initials(student.name))}</span><span><strong>${escapeHtml(firstName)}</strong><small>${escapeHtml(student.phone)}${student.level && student.level !== 'Sin nivel' ? ` · ${escapeHtml(student.level)}` : ''}</small>${paidHint}</span></div>
         <input class="data-entry-input" data-dd-field="lastName" data-dd-id="${id}" value="${escapeHtml(draft.lastName)}" placeholder="Apellido" autocomplete="off" aria-label="Apellido de ${escapeHtml(firstName)}" />
       </td>
       <td data-label="Plan">
@@ -4545,6 +4641,8 @@ function academyDataRow(student) {
           ${membershipPlans.map((item) => `<option value="${escapeHtml(item.id)}" ${draft.planId === item.id ? 'selected' : ''}>${escapeHtml(item.planName)} · Q${escapeHtml(item.price)}</option>`).join('')}
           <option value="gone" ${draft.planId === 'gone' ? 'selected' : ''}>Ya no viene</option>
         </select>
+        ${planSuggestion}
+        ${promoCheck}
       </td>
       <td data-label="Clase">${classCell}</td>
       <td data-label="Pago">
@@ -4567,15 +4665,41 @@ function academyDataRows() {
   return list.map(academyDataRow).join('');
 }
 
+function academyDataSuggestable() {
+  return academyDataList().filter((student) => {
+    if (student.plan) return false;
+    const draft = academyDataDraft(student);
+    if (draft.planId) return false;
+    return Boolean(paidInfoForAcademyData(student.id)?.matchedPlan);
+  });
+}
+
+function applyAcademyDataSuggestedPlans() {
+  const targets = academyDataSuggestable();
+  if (!targets.length) return;
+  for (const student of targets) {
+    const info = paidInfoForAcademyData(student.id);
+    if (!info?.matchedPlan) continue;
+    const draft = { ...academyDataDraft(student), planId: info.matchedPlan.id };
+    academyDataDrafts.set(student.id, draft);
+    academyDataSaved.delete(student.id);
+  }
+  refreshAcademyDataView();
+  showToast('Planes sugeridos', `Se propuso el plan a ${targets.length} ${targets.length === 1 ? 'alumno' : 'alumnos'} según lo que pagaron. Revisa y guarda.`);
+}
+
 function academyDataSummary() {
   const active = state.students.filter((student) => studentLifecycleStatus(student) === 'active');
   const withPlan = active.filter((student) => student.plan).length;
+  const paidWithoutPlan = active.filter((student) => !student.plan && state.payments.some((pay) => pay.studentId === student.id && paidAmountOf(pay) > 0)).length;
   const dirty = state.students.filter(academyDataDirty).length;
-  return { active: active.length, withPlan, dirty };
+  return { active: active.length, withPlan, paidWithoutPlan, dirty };
 }
 
-function academyDataProgressText(withPlan, active) {
-  return `${withPlan} de ${active} alumnos activos tienen plan. El pago se marca de este mes en adelante; los meses anteriores no se cargan.`;
+function academyDataProgressText(withPlan, active, paidWithoutPlan = 0) {
+  const base = `${withPlan} de ${active} alumnos activos tienen plan.`;
+  const extra = paidWithoutPlan ? ` ${paidWithoutPlan} ${paidWithoutPlan === 1 ? 'ya tiene pago' : 'ya tienen pagos'} sin plan asignado.` : '';
+  return `${base}${extra} El pago se marca de este mes en adelante; los meses anteriores no se cargan.`;
 }
 
 function academyDataBar() {
@@ -4585,12 +4709,14 @@ function academyDataBar() {
 }
 
 function renderAcademyDataStudents() {
-  const { active, withPlan } = academyDataSummary();
+  const { active, withPlan, paidWithoutPlan } = academyDataSummary();
+  const suggestCount = academyDataSuggestable().length;
   return `
-    <p class="payment-meta" id="academyDataProgress">${escapeHtml(academyDataProgressText(withPlan, active))}</p>
+    <p class="payment-meta" id="academyDataProgress">${escapeHtml(academyDataProgressText(withPlan, active, paidWithoutPlan))}</p>
     <div class="filter-row data-entry-filters" role="group" aria-label="Qué alumnos mostrar">
       <button class="filter-chip ${academyDataFilter === 'missing' ? 'is-active' : ''}" type="button" aria-pressed="${academyDataFilter === 'missing'}" data-dd-filter="missing">Sin plan</button>
       <button class="filter-chip ${academyDataFilter === 'all' ? 'is-active' : ''}" type="button" aria-pressed="${academyDataFilter === 'all'}" data-dd-filter="all">Todos</button>
+      ${suggestCount ? `<button class="button button--light button--small" type="button" data-dd-suggest-plans>Sugerir ${suggestCount} ${suggestCount === 1 ? 'plan' : 'planes'} por monto pagado</button>` : ''}
     </div>
     <div class="section-head">
       <label class="search-box">
@@ -4672,9 +4798,15 @@ function refreshAcademyDataView() {
   const body = elements.content.querySelector('#academyDataBody');
   if (!body) return;
   body.innerHTML = academyDataRows();
-  const { active, withPlan } = academyDataSummary();
+  const { active, withPlan, paidWithoutPlan } = academyDataSummary();
   const progress = elements.content.querySelector('#academyDataProgress');
-  if (progress) progress.textContent = academyDataProgressText(withPlan, active);
+  if (progress) progress.textContent = academyDataProgressText(withPlan, active, paidWithoutPlan);
+  const suggestBtn = elements.content.querySelector('[data-dd-suggest-plans]');
+  const suggestCount = academyDataSuggestable().length;
+  if (suggestBtn) {
+    suggestBtn.hidden = !suggestCount;
+    suggestBtn.textContent = `Sugerir ${suggestCount} ${suggestCount === 1 ? 'plan' : 'planes'} por monto pagado`;
+  }
   elements.content.querySelector('#academyDataBar').innerHTML = academyDataBar();
 }
 
@@ -4684,15 +4816,27 @@ function refreshAcademyDataRow(studentId) {
   if (row && student) row.outerHTML = academyDataRow(student);
   const bar = elements.content.querySelector('#academyDataBar');
   if (bar) bar.innerHTML = academyDataBar();
+  const suggestBtn = elements.content.querySelector('[data-dd-suggest-plans]');
+  if (suggestBtn) {
+    const suggestCount = academyDataSuggestable().length;
+    suggestBtn.hidden = !suggestCount;
+    suggestBtn.textContent = `Sugerir ${suggestCount} ${suggestCount === 1 ? 'plan' : 'planes'} por monto pagado`;
+  }
 }
 
 function handleAcademyDataChange(field) {
   const student = studentById(field.dataset.ddId);
   if (!student) return;
-  const draft = { ...academyDataDraft(student), [field.dataset.ddField]: field.value };
+  const val = field.type === 'checkbox' ? field.checked : field.value;
+  const draft = { ...academyDataDraft(student), [field.dataset.ddField]: val };
   if (field.dataset.ddField === 'planId') {
     if (!singleClassPlan(draft.planId)) draft.groupKey = academyDataInitial(student).groupKey;
-    if (draft.planId === 'gone' || !draft.planId) draft.paidThrough = academyDataInitial(student).paidThrough;
+    if (draft.planId === 'gone' || !draft.planId) {
+      draft.paidThrough = academyDataInitial(student).paidThrough;
+      draft.isPromo = false;
+    } else if (!student.plan && !academyDataDrafts.get(student.id)) {
+      draft.isPromo = Boolean(paidInfoForAcademyData(student.id)?.isPromoAmount);
+    }
   }
   academyDataDrafts.set(student.id, draft);
   academyDataSaved.delete(student.id);
@@ -4723,9 +4867,13 @@ function academyDataPayload(student) {
   if (initial.planId === 'gone') payload.active = true;
   const plan = membershipPlans.find((item) => item.id === draft.planId);
   if (!plan) return payload;
+  const paidInfo = !student.plan ? paidInfoForAcademyData(student.id) : null;
   payload.planName = plan.planName;
-  payload.planPrice = plan.price;
-  if (draft.planId !== initial.planId) payload.planPeriod = current;
+  payload.planPrice = draft.isPromo ? SCHEDULE_FEES.newStudentFirstMonth : plan.price;
+  payload.isPromo = Boolean(draft.isPromo);
+  if (draft.planId !== initial.planId || Boolean(draft.isPromo) !== Boolean(initial.isPromo)) {
+    payload.planPeriod = (draft.isPromo && paidInfo?.period) ? paidInfo.period : current;
+  }
   if (singleClassPlan(plan.id) && draft.groupKey && draft.groupKey !== initial.groupKey) {
     payload.classIds = planClassGroups(plan).find((group) => group.key === draft.groupKey)?.classIds;
   }
@@ -4888,6 +5036,325 @@ function extraPaymentsSection() {
     </section>`;
 }
 
+let paymentsTab = 'list';
+let quickPayPeriod = null;
+let quickPayFilter = 'unpaid';
+let quickPayQuery = '';
+let quickPayDefaultMethod = 'Transferencia';
+const quickPayDrafts = new Map();
+const quickPaySaved = new Set();
+const quickPaySaving = new Set();
+
+function activeQuickPayPeriod() {
+  return quickPayPeriod || monthKey(TODAY);
+}
+
+function quickPayKey(studentId, period = activeQuickPayPeriod()) {
+  return `${period}|${studentId}`;
+}
+
+function quickPayDraft(student, period = activeQuickPayPeriod()) {
+  return quickPayDrafts.get(quickPayKey(student.id, period)) || { amount: '', method: quickPayDefaultMethod, reference: '' };
+}
+
+function quickPayValidation(student, period = activeQuickPayPeriod()) {
+  const draft = quickPayDraft(student, period);
+  const raw = String(draft.amount || '').trim();
+  if (!raw) return { ready: false, error: '' };
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) {
+    return { ready: false, error: 'Monto inválido' };
+  }
+  const req = requiredPaymentFor(student.id, period);
+  if (req.source !== 'sin_plan' && req.source !== 'plan_desconocido') {
+    if (req.existing?.status === 'Pagado') return { ready: false, error: 'Mes pagado' };
+    if (req.amount !== null) {
+      const balance = roundMoney(req.amount - paidAmountOf(req.existing));
+      if (balance <= 0) return { ready: false, error: 'Mes pagado' };
+      if (toCents(amount) > toCents(balance)) return { ready: false, error: `Máx. Q ${formatAmount(balance)}` };
+    }
+  }
+  return {
+    ready: true,
+    amount: roundMoney(amount),
+    method: PAYMENT_METHODS.includes(draft.method) ? draft.method : quickPayDefaultMethod,
+    reference: String(draft.reference || '').trim()
+  };
+}
+
+function quickPayStudents(period = activeQuickPayPeriod()) {
+  const query = quickPayQuery.trim().toLowerCase();
+  return state.students
+    .filter((student) => {
+      if (studentLifecycleStatus(student) !== 'active') return false;
+      const key = quickPayKey(student.id, period);
+      const existing = state.payments.find((item) => item.studentId === student.id && item.period === period);
+      if (quickPayFilter === 'unpaid' && existing?.status === 'Pagado' && !quickPayDrafts.has(key) && !quickPaySaved.has(key)) return false;
+      if (query && !`${student.name} ${student.id} ${student.phone || ''}`.toLowerCase().includes(query)) return false;
+      return true;
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+function quickPayHint(student, period) {
+  const req = requiredPaymentFor(student.id, period);
+  const paidBefore = paidAmountOf(req.existing);
+  if (req.source === 'sin_plan') {
+    return {
+      text: paidBefore ? `Sin plan · ya pagó Q ${formatAmount(paidBefore)}` : 'Sin plan · monto libre',
+      balance: null
+    };
+  }
+  if (req.amount === null) {
+    return { text: student.plan ? `${student.plan} · sin cuota` : 'Sin plan · monto libre', balance: null };
+  }
+  const balance = Math.max(0, roundMoney(req.amount - paidBefore));
+  if (req.existing?.status === 'Pagado' || balance === 0) {
+    return { text: `${student.plan || 'Plan'} · mes pagado`, balance: 0 };
+  }
+  return {
+    text: paidBefore
+      ? `${student.plan || 'Plan'} · saldo Q ${formatAmount(balance)}`
+      : `${student.plan || 'Plan'} · Q ${formatAmount(req.amount)}`,
+    balance
+  };
+}
+
+function quickPayActionMarkup(student, period) {
+  const key = quickPayKey(student.id, period);
+  const id = escapeHtml(student.id);
+  if (quickPaySaving.has(key)) return '<span class="payment-meta">Guardando…</span>';
+  const check = quickPayValidation(student, period);
+  if (check.error) return `<span class="status-pill is-mora">${escapeHtml(check.error)}</span>`;
+  if (check.ready) return `<button class="button button--red button--small" type="button" data-qp-save="${id}">Guardar</button>`;
+  if (quickPaySaved.has(key)) return '<span class="status-pill is-paid">Guardado</span>';
+  return '<span class="payment-meta">—</span>';
+}
+
+function quickPayRow(student, period = activeQuickPayPeriod()) {
+  const draft = quickPayDraft(student, period);
+  const id = escapeHtml(student.id);
+  const hint = quickPayHint(student, period);
+  const check = quickPayValidation(student, period);
+  const dirty = check.ready || Boolean(check.error);
+  const fillBtn = hint.balance > 0 && !draft.amount
+    ? `<button class="quick-fill-btn" type="button" data-qp-fill="${id}" data-qp-amount="${escapeHtml(hint.balance)}">Usar Q ${escapeHtml(formatAmount(hint.balance))}</button>`
+    : '';
+  return `
+    <tr data-qp-row="${id}" class="${dirty ? 'is-row-dirty' : ''}">
+      <td data-label="Alumno">
+        <div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(initials(student.name))}</span><span><strong>${escapeHtml(student.name)}</strong><small>${escapeHtml(student.id)} · ${escapeHtml(hint.text)}</small></span></div>
+      </td>
+      <td data-label="Monto (Q)">
+        <input class="data-entry-input quick-pay-input" type="number" inputmode="decimal" min="0.01" step="0.01" list="quickPayTariffs" data-qp-field="amount" data-qp-id="${id}" value="${escapeHtml(draft.amount)}" placeholder="${hint.balance > 0 ? `Q ${formatAmount(hint.balance)}` : 'Monto'}" aria-label="Monto de ${escapeHtml(student.name)}" />
+        ${fillBtn}
+      </td>
+      <td data-label="Método">
+        <select class="data-entry-select" data-qp-field="method" data-qp-id="${id}" aria-label="Método de ${escapeHtml(student.name)}">
+          ${PAYMENT_METHODS.map((value) => `<option ${value === draft.method ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}
+        </select>
+      </td>
+      <td data-label="Referencia">
+        <input class="data-entry-input quick-pay-ref" type="text" data-qp-field="reference" data-qp-id="${id}" value="${escapeHtml(draft.reference)}" placeholder="Opcional" autocomplete="off" aria-label="Referencia de ${escapeHtml(student.name)}" />
+      </td>
+      <td data-label="Guardar">${quickPayActionMarkup(student, period)}</td>
+    </tr>
+  `;
+}
+
+function quickPayRows(period = activeQuickPayPeriod()) {
+  const list = quickPayStudents(period);
+  if (!list.length) {
+    return quickPayFilter === 'unpaid' && !quickPayQuery.trim()
+      ? `<tr><td colspan="5"><div class="empty-state"><strong>Todos pagaron ${escapeHtml(periodName(period))}</strong>No hay alumnos activos pendientes en este mes. Cambia a «Todos» para registrar otro abono o pago adelantado.</div></td></tr>`
+      : '<tr><td colspan="5"><div class="empty-state"><strong>Sin coincidencias</strong>Revisa el filtro o el nombre que buscaste.</div></td></tr>';
+  }
+  return list.map((student) => quickPayRow(student, period)).join('');
+}
+
+function quickPayReadyList(period = activeQuickPayPeriod()) {
+  return state.students
+    .filter((student) => studentLifecycleStatus(student) === 'active')
+    .map((student) => ({ student, check: quickPayValidation(student, period) }))
+    .filter((entry) => entry.check.ready);
+}
+
+function quickPayBar(period = activeQuickPayPeriod()) {
+  const ready = quickPayReadyList(period);
+  if (!ready.length) return '';
+  const total = roundMoney(ready.reduce((sum, entry) => sum + entry.check.amount, 0));
+  return `<div class="data-entry-bar" role="status"><span>${ready.length === 1 ? '1 pago listo' : `${escapeHtml(ready.length)} pagos listos`} · Q ${escapeHtml(formatAmount(total))}</span><button class="button button--red button--small" type="button" data-qp-save-all ${quickPaySaving.size ? 'disabled' : ''}>Guardar todos</button></div>`;
+}
+
+function refreshQuickPayView() {
+  const body = elements.content.querySelector('#quickPayBody');
+  if (!body) return;
+  const period = activeQuickPayPeriod();
+  body.innerHTML = quickPayRows(period);
+  const bar = elements.content.querySelector('#quickPayBar');
+  if (bar) bar.innerHTML = quickPayBar(period);
+}
+
+function refreshQuickPayRow(studentId) {
+  const period = activeQuickPayPeriod();
+  const row = elements.content.querySelector(`[data-qp-row="${CSS.escape(studentId)}"]`);
+  const student = studentById(studentId);
+  if (row && student) row.outerHTML = quickPayRow(student, period);
+  const bar = elements.content.querySelector('#quickPayBar');
+  if (bar) bar.innerHTML = quickPayBar(period);
+}
+
+function handleQuickPayChange(field) {
+  const period = activeQuickPayPeriod();
+  const student = studentById(field.dataset.qpId);
+  if (!student) return;
+  const key = quickPayKey(student.id, period);
+  const current = quickPayDraft(student, period);
+  const draft = { ...current, [field.dataset.qpField]: field.value };
+  if (!String(draft.amount || '').trim() && !String(draft.reference || '').trim() && draft.method === quickPayDefaultMethod) {
+    quickPayDrafts.delete(key);
+  } else {
+    quickPayDrafts.set(key, draft);
+  }
+  quickPaySaved.delete(key);
+  if (field.dataset.qpField === 'method') {
+    refreshQuickPayRow(student.id);
+    elements.content.querySelector(`[data-qp-row="${CSS.escape(student.id)}"] [data-qp-field="method"]`)?.focus();
+    return;
+  }
+  // Al escribir monto o referencia no se redibuja toda la fila para no perder el cursor.
+  const row = field.closest('[data-qp-row]');
+  const check = quickPayValidation(student, period);
+  row?.classList.toggle('is-row-dirty', check.ready || Boolean(check.error));
+  const cell = row?.querySelector('td[data-label="Guardar"]');
+  if (cell) cell.innerHTML = quickPayActionMarkup(student, period);
+  const bar = elements.content.querySelector('#quickPayBar');
+  if (bar) bar.innerHTML = quickPayBar(period);
+}
+
+async function saveQuickPayRow(studentId, { reload = true } = {}) {
+  const period = activeQuickPayPeriod();
+  const student = studentById(studentId);
+  const key = quickPayKey(studentId, period);
+  if (!student || quickPaySaving.has(key)) return false;
+  const check = quickPayValidation(student, period);
+  if (!check.ready) {
+    if (check.error) showToast(`Revisa ${student.name}`, check.error);
+    return false;
+  }
+  const draft = quickPayDraft(student, period);
+  quickPaySaving.add(key);
+  refreshQuickPayRow(studentId);
+  try {
+    const prepared = preparePaymentRecord({
+      studentId: student.id,
+      period,
+      amount: check.amount,
+      method: check.method,
+      reference: check.reference
+    });
+    let isDuplicatePayment = false;
+    if (isSupabaseConnected) {
+      const attempt = `${student.id}|${period}|${prepared.abono.amount}|${prepared.abono.method}|${prepared.abono.reference}`;
+      if (draft.attemptSig !== attempt) {
+        draft.attemptSig = attempt;
+        draft.attemptKey = `PAY-${student.id}-${period}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      }
+      const serverResult = await syncRemotePayment({
+        studentCardId: student.id,
+        amount: prepared.abono.amount,
+        method: prepared.abono.method,
+        period,
+        receiptNumber: null,
+        notes: prepared.abono.reference,
+        idempotencyKey: draft.attemptKey
+      });
+      const confirmedDate = serverResult.recordedAt ? new Date(serverResult.recordedAt) : TODAY;
+      prepared.abono.id = serverResult.id;
+      prepared.abono.amount = serverResult.amount;
+      prepared.abono.method = serverResult.method;
+      prepared.abono.reference = serverResult.reference ?? prepared.abono.reference;
+      prepared.abono.paidAt = dayKey(confirmedDate);
+      prepared.abono.date = shortDate(confirmedDate);
+      prepared.abono.key = draft.attemptKey;
+      isDuplicatePayment = Boolean(serverResult.isDuplicate);
+    }
+    const record = buildMonthRecord(prepared);
+    try {
+      commitPaymentRecord({ ...prepared, record });
+    } catch (error) {
+      if (!isSupabaseConnected) throw error;
+      state.payments = [record, ...state.payments.filter((item) => !(item.studentId === record.studentId && item.period === record.period))];
+    }
+    if (isSupabaseConnected && !isDuplicatePayment) {
+      track('payment_registered', { source: 'carga_rapida', concept: 'mensualidad', method: prepared.abono.method, amount: prepared.abono.amount, partial: balanceOf(record) > 0 });
+    }
+    quickPayDrafts.delete(key);
+    quickPaySaved.add(key);
+    if (reload) showToast('Pago guardado', `${student.name} · Q ${formatAmount(prepared.abono.amount)} · ${prepared.abono.method}.`);
+    return true;
+  } catch (err) {
+    showToast(`No se guardó ${student.name}`, isSupabaseConnected ? paymentErrorText(err) : err.message);
+    return false;
+  } finally {
+    quickPaySaving.delete(key);
+    if (reload) {
+      if (isSupabaseConnected) await refreshRemotePayments();
+      refreshQuickPayView();
+    }
+  }
+}
+
+async function saveAllQuickPays() {
+  const period = activeQuickPayPeriod();
+  const ready = quickPayReadyList(period).map((entry) => entry.student.id);
+  if (!ready.length) return;
+  let saved = 0;
+  for (const id of ready) {
+    if (await saveQuickPayRow(id, { reload: false })) saved += 1;
+  }
+  if (isSupabaseConnected) await refreshRemotePayments();
+  refreshQuickPayView();
+  if (saved) showToast('Pagos guardados', saved === 1 ? 'Se registró 1 pago.' : `Se registraron ${saved} pagos.`);
+}
+
+function renderQuickPaymentsTab() {
+  const period = activeQuickPayPeriod();
+  return `
+    <section class="section">
+      <div class="surface-card" style="margin-bottom:18px">
+        <div class="form-grid">
+          <label class="field"><span>Mes a registrar</span><select id="quickPayPeriod">${reconcilePeriodOptions(period)}</select></label>
+          <label class="field"><span>Método predeterminado</span><select id="quickPayDefaultMethod">${PAYMENT_METHODS.map((value) => `<option ${value === quickPayDefaultMethod ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}</select></label>
+        </div>
+        <p class="modal-note">Escribe solo el monto en cada alumno que pagó y guarda uno por uno o todos juntos al final. Funciona aunque el alumno todavía no tenga plan cargado.</p>
+      </div>
+      <div class="filter-row data-entry-filters" role="group" aria-label="Qué alumnos mostrar">
+        <button class="filter-chip ${quickPayFilter === 'unpaid' ? 'is-active' : ''}" type="button" aria-pressed="${quickPayFilter === 'unpaid'}" data-qp-filter="unpaid">Sin pago en ${escapeHtml(periodName(period).toLowerCase())}</button>
+        <button class="filter-chip ${quickPayFilter === 'all' ? 'is-active' : ''}" type="button" aria-pressed="${quickPayFilter === 'all'}" data-qp-filter="all">Todos los activos</button>
+      </div>
+      <div class="section-head">
+        <label class="search-box">
+          <span aria-hidden="true">⌕</span>
+          <span class="sr-only">Buscar alumno por nombre, carné o teléfono</span>
+          <input id="quickPaySearch" type="search" placeholder="Buscar alumno" autocomplete="off" value="${escapeHtml(quickPayQuery)}" />
+        </label>
+      </div>
+      <datalist id="quickPayTariffs">
+        <option value="${SCHEDULE_FEES.newStudentFirstMonth}">Promo alumno nuevo (Q ${SCHEDULE_FEES.newStudentFirstMonth})</option>
+        ${membershipPlans.map((plan) => `<option value="${plan.price}">${escapeHtml(plan.planName)} (Q ${plan.price})</option>`).join('')}
+      </datalist>
+      <div class="table-wrap table-wrap--stack data-entry-table quick-pay-table">
+        <table class="data-table">
+          <thead><tr><th scope="col">Alumno</th><th scope="col">Monto (Q)</th><th scope="col">Método</th><th scope="col">Referencia</th><th scope="col"><span class="sr-only">Guardar</span></th></tr></thead>
+          <tbody id="quickPayBody">${quickPayRows(period)}</tbody>
+        </table>
+      </div>
+      <div id="quickPayBar">${quickPayBar(period)}</div>
+    </section>
+  `;
+}
+
 function renderAdminPayments() {
   const extrasThisMonth = extraPayments.filter((item) => item.paidAt?.startsWith(monthKey(TODAY))).reduce((sum, item) => sum + item.amount, 0);
   // Lo registrado en el mes son los abonos con fecha de este mes, aunque el mes al que se
@@ -4903,6 +5370,11 @@ function renderAdminPayments() {
         <button class="button button--red" type="button" data-open-payment>+ Registrar pago</button>
       </div>
     </header>
+    <div class="filter-row" role="tablist" aria-label="Vista de pagos">
+      <button class="filter-chip ${paymentsTab === 'list' ? 'is-active' : ''}" type="button" role="tab" aria-selected="${paymentsTab === 'list'}" data-pay-tab="list">Movimientos</button>
+      <button class="filter-chip ${paymentsTab === 'quick' ? 'is-active' : ''}" type="button" role="tab" aria-selected="${paymentsTab === 'quick'}" data-pay-tab="quick">Carga rápida</button>
+    </div>
+    ${paymentsTab === 'quick' ? renderQuickPaymentsTab() : `
     ${monthOpenNotice()}
     <section class="split-grid" style="margin-bottom:28px">
       <article class="surface-card"><p class="eyebrow">Registrado en ${escapeHtml(monthName(TODAY))}</p><p class="payment-amount">Q ${escapeHtml(formatAmount(paid))}</p><p class="payment-meta">${DEMO_MODE ? 'Monto visible en esta demo local.' : 'Pagos registrados en la app este mes.'}${extrasThisMonth ? ` Incluye Q ${escapeHtml(formatAmount(extrasThisMonth))} de inscripciones.` : ''}</p></article>
@@ -4911,6 +5383,7 @@ function renderAdminPayments() {
     <div class="filter-row" id="paymentFilters" role="group" aria-label="Filtrar pagos por estado"><button class="filter-chip is-active" type="button" aria-pressed="true" data-payment-filter="all">Todos</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="Pagado">Pagados</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="Pendiente">Pendientes</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="En mora">En mora</button></div>
     <div class="table-wrap table-wrap--stack"><table class="data-table"><thead><tr><th scope="col">Alumno</th><th scope="col">Mes</th><th scope="col">Monto</th><th scope="col">Método</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody id="paymentTableBody">${adminPaymentRows()}</tbody></table></div>
     ${extraPaymentsSection()}
+    `}
   `;
 }
 
@@ -5251,19 +5724,20 @@ function evaluateReconcileItems() {
     }
     const required = requiredPaymentFor(student.id, item.period);
     const existing = required.existing;
+    const isPlanless = required.source === 'sin_plan';
     const month = monthLabel(parseDayKey(`${item.period}-01`));
     let status;
     let detail;
-    if (existing?.status === 'Pagado') {
+    if (!isPlanless && existing?.status === 'Pagado') {
       status = 'pagado';
       detail = `${month} ya está pagado.`;
-    } else if (required.amount === null) {
+    } else if (!isPlanless && required.amount === null) {
       status = 'sin_cuota';
       detail = student.plan ? 'Su plan no tiene cuota conocida.' : 'No tiene plan cargado (Completar datos).';
     } else {
       const runKey = `${student.id}|${item.period}`;
       const paidBefore = roundMoney(paidAmountOf(existing) + (running.get(runKey) || 0));
-      const balance = roundMoney(required.amount - paidBefore);
+      const balance = isPlanless ? null : roundMoney(required.amount - paidBefore);
       // Un abono del mismo monto ya registrado (por ejemplo, a mano en recepción) puede ser este
       // mismo pago; y la misma referencia en un pago de cualquier alumno, también (comparada
       // completa; de otro listado, solo si es de la misma fecha).
@@ -5286,10 +5760,10 @@ function evaluateReconcileItems() {
         : sameRef
         ? { amount: sameRef.abono.amount, method: sameRef.abono.method, date: `${sameRef.abono.date || sameRef.abono.paidAt}, ${sameRef.pay.student}, ${sameRef.pay.month}`, sameRef: true }
         : abonosOf(existing).find((abono) => sameAmount(abono.amount, item.amount));
-      if (balance <= 0) {
+      if (!isPlanless && balance <= 0) {
         status = 'pagado';
         detail = `${month} queda cubierto con las filas de arriba.`;
-      } else if (toCents(item.amount) > toCents(balance)) {
+      } else if (!isPlanless && toCents(item.amount) > toCents(balance)) {
         status = 'excede';
         detail = `Pasa del saldo de ${month} (Q ${formatAmount(balance)}). Regístralo a mano repartido.`;
       } else if (twin) {
@@ -5299,6 +5773,9 @@ function evaluateReconcileItems() {
           : twin.sameRef
           ? `La referencia ${item.reference} ya está en un pago de Q ${formatAmount(twin.amount)} (${twin.date}). Márcalo solo si es otro pago.`
           : `Ya tiene un abono igual: Q ${formatAmount(twin.amount)} por ${twin.method} (${twin.date || twin.paidAt}). Márcalo solo si es otro pago.`;
+      } else if (isPlanless) {
+        status = 'listo_sin_plan';
+        detail = paidBefore ? `Pago adicional en ${month} (sin plan asignado).` : `Listo para ${month} (sin plan asignado).`;
       } else if (sameAmount(item.amount, balance)) {
         status = 'completo';
         detail = paidBefore ? `Completa ${month}.` : `Cubre ${month}.`;
@@ -5311,7 +5788,7 @@ function evaluateReconcileItems() {
     item.status = status;
     item.detail = detail;
     // Un posible repetido se puede registrar, pero nunca va marcado de entrada.
-    const ready = ['completo', 'abono', 'duplicado'].includes(status);
+    const ready = ['completo', 'abono', 'duplicado', 'listo_sin_plan'].includes(status);
     if (!ready) item.include = false;
     else if (item.include === null) item.include = status !== 'duplicado' && item.confidence === 'alta';
     if (item.include) {
@@ -5323,6 +5800,7 @@ function evaluateReconcileItems() {
 
 const RECONCILE_STATUS = {
   completo: ['Listo', 'is-paid'],
+  listo_sin_plan: ['Listo · sin plan', 'is-paid'],
   abono: ['Abono', 'is-paid'],
   registrado: ['Registrado', 'is-paid'],
   sin_alumno: ['Sin alumno', 'is-due'],
@@ -5363,7 +5841,7 @@ function reconcileResultsMarkup() {
     <label class="field"><span>${escapeHtml(label)}</span><select data-reconcile-map="${field}"><option value="">${field === 'amount' ? '— Elige la columna —' : '(ninguna)'}</option>${r.table.headers.map((header, index) => `<option value="${index}" ${r.mapping[field] === index ? 'selected' : ''}>${escapeHtml(header)}</option>`).join('')}</select></label>`).join('');
   const rows = items.map((item) => {
     const [label, pill] = RECONCILE_STATUS[item.status] || ['Revisar', 'is-due'];
-    const ready = ['completo', 'abono', 'duplicado'].includes(item.status);
+    const ready = ['completo', 'abono', 'duplicado', 'listo_sin_plan'].includes(item.status);
     return `<tr data-reconcile-row="${item.index}">
       <td data-label="Registrar"><input type="checkbox" data-reconcile-include="${item.index}" ${item.include ? 'checked' : ''} ${ready && !r.busy ? '' : 'disabled'} aria-label="Registrar la fila ${item.index + 1}" /></td>
       <td data-label="Del listado"><strong>${escapeHtml(item.name || item.cells.filter(Boolean).slice(0, 2).join(' · ') || `Fila ${item.index + 1}`)}</strong><small>${escapeHtml([item.date, item.reference ? `ref ${item.reference}` : ''].filter(Boolean).join(' · '))}</small></td>
@@ -5382,7 +5860,7 @@ function reconcileResultsMarkup() {
     </section>
     <section class="section">
       <div class="section-head"><div><h2>${items.length === 1 ? '1 pago en el listado' : `${items.length} pagos en el listado`}</h2><p>${[
-        countLabel(count('completo') + count('abono'), 'listo', 'listos'),
+        countLabel(count('completo') + count('abono') + count('listo_sin_plan'), 'listo', 'listos'),
         count('sin_alumno') ? `${count('sin_alumno')} sin alumno` : '',
         count('duplicado') ? countLabel(count('duplicado'), 'posible repetido', 'posibles repetidos') : '',
         count('pagado') + count('ya_cargado') ? `${count('pagado') + count('ya_cargado')} ${count('pagado') + count('ya_cargado') === 1 ? 'ya estaba' : 'ya estaban'}` : '',
@@ -7361,14 +7839,21 @@ function openPaymentModal(studentId = null, period = monthKey(TODAY)) {
           <label class="field field--wide"><span>Alumno</span><select name="studentId" required data-student-search>${[...state.students].sort((a, b) => a.name.localeCompare(b.name, 'es')).map((item) => `<option value="${escapeHtml(item.id)}" data-search="${studentSearchText(item)}" ${item.id === student.id ? 'selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.id)}</option>`).join('')}</select></label>
           <label class="field"><span>Concepto</span><select name="concept"><option value="mensualidad">Mensualidad</option>${Object.entries(EXTRA_PAYMENT_CONCEPTS).map(([value, item]) => `<option value="${escapeHtml(value)}">${escapeHtml(item.label)} · Q ${escapeHtml(formatAmount(item.amount()))}</option>`).join('')}</select></label>
           <label class="field"><span>Monto (Q)</span><input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" required /></label>
+          <div class="field field--wide" data-payment-quick-amounts hidden>
+            <span>Tarifas frecuentes (opcional)</span>
+            <div class="quick-amount-chips">
+              <button class="filter-chip" type="button" data-quick-amount="${SCHEDULE_FEES.newStudentFirstMonth}">Q ${escapeHtml(formatAmount(SCHEDULE_FEES.newStudentFirstMonth))} · Promo</button>
+              ${membershipPlans.map((plan) => `<button class="filter-chip" type="button" data-quick-amount="${escapeHtml(plan.price)}">Q ${escapeHtml(formatAmount(plan.price))} · ${escapeHtml(plan.planName.replace(' In Motion', '').replace(' Pass', ''))}</button>`).join('')}
+            </div>
+          </div>
           <label class="field"><span>Método</span><select name="method" required>${PAYMENT_METHODS.map((value) => `<option>${escapeHtml(value)}</option>`).join('')}</select></label>
           <label class="field"><span>Mes aplicado</span><select name="period">${periods.map((value) => `<option value="${escapeHtml(value)}" ${value === period ? 'selected' : ''}>${escapeHtml(monthLabel(parseDayKey(`${value}-01`)))}</option>`).join('')}</select></label>
           <label class="field"><span>Referencia</span><input name="reference" placeholder="Ej. voucher 1842" /></label>
           <label class="field field--wide field-check" data-promo-field hidden><input type="checkbox" name="promo" /> <span>Promoción alumno nuevo: primer mes a Q ${escapeHtml(formatAmount(SCHEDULE_FEES.newStudentFirstMonth))}</span></label>
         </div>
-        <p class="modal-note">Este registro no realiza ningún cobro, no procesa tarjetas y no genera factura FEL. Pon el monto que la persona pagó: si es menor que el saldo del mes, queda como abono y el resto sigue pendiente.</p>
+        <p class="modal-note">Este registro no realiza ningún cobro, no procesa tarjetas y no genera factura FEL. Pon el monto que la persona pagó: si ya tiene plan y paga menos del saldo, queda como abono.</p>
         <p class="payment-meta" id="paymentFormMessage" role="status"></p>
-        <div class="form-actions"><button class="button button--light" type="button" data-close-modal>Cancelar</button><button class="button button--red" type="submit">Guardar pago</button></div>
+        <div class="form-actions"><button class="button button--light" type="button" data-close-modal>Cancelar</button><button class="button button--light" type="submit" data-keep-open="1">Guardar y otro</button><button class="button button--red" type="submit">Guardar pago</button></div>
       </form>
     `
   });
@@ -7391,17 +7876,20 @@ function updatePaymentForm() {
   const period = form.elements.period.value;
   const concept = form.elements.concept?.value || 'mensualidad';
   const promoField = form.querySelector('[data-promo-field]');
-  const submitButton = form.querySelector('[type="submit"]');
+  const quickAmountsField = form.querySelector('[data-payment-quick-amounts]');
+  const submitButtons = form.querySelectorAll('[type="submit"]');
+  const setSubmitDisabled = (flag) => submitButtons.forEach((btn) => { btn.disabled = Boolean(flag); });
   const message = document.querySelector('#paymentFormMessage');
   if (concept !== 'mensualidad') {
     const extra = EXTRA_PAYMENT_CONCEPTS[concept];
     const done = extraPaymentFor(studentId, concept, period);
     if (promoField) promoField.hidden = true;
+    if (quickAmountsField) quickAmountsField.hidden = true;
     form.elements.amount.value = extra.amount();
     form.elements.amount.readOnly = true;
     form.elements.amount.removeAttribute('max');
     delete form.dataset.amountFor;
-    submitButton.disabled = Boolean(done);
+    setSubmitDisabled(Boolean(done));
     message.textContent = done
       ? `${extra.label} de ${monthLabel(parseDayKey(`${period}-01`))} ya está registrada (${done.date}).`
       : `${extra.label}: Q ${formatAmount(extra.amount())}. No cambia el estado de la mensualidad.`;
@@ -7409,11 +7897,13 @@ function updatePaymentForm() {
   }
   const required = requiredPaymentFor(studentId, period);
   const existing = required.existing;
-  const paid = existing?.status === 'Pagado';
+  const isPlanless = required.source === 'sin_plan';
+  const paid = !isPlanless && existing?.status === 'Pagado';
   const paidBefore = paidAmountOf(existing);
   const monthText = monthLabel(parseDayKey(`${period}-01`));
+  if (quickAmountsField) quickAmountsField.hidden = !isPlanless;
   // La promo cambia la cuota de una mensualidad ya abierta y sin abonos (apply_new_student_promo).
-  const promoAvailable = !paid && !paidBefore && required.amount !== null && required.source !== 'abrir_mes'
+  const promoAvailable = !isPlanless && !paid && !paidBefore && required.amount !== null && required.source !== 'abrir_mes'
     && isNewStudentForPromo(studentId) && required.amount > SCHEDULE_FEES.newStudentFirstMonth;
   if (promoField) promoField.hidden = !promoAvailable;
   if (!promoAvailable && form.elements.promo) form.elements.promo.checked = false;
@@ -7426,24 +7916,29 @@ function updatePaymentForm() {
   else amountInput.removeAttribute('max');
   // El monto se propone con el saldo del mes solo al cambiar de alumno, mes o promo:
   // lo que la persona escribió se respeta.
-  const amountFor = `${studentId}|${period}|${usePromo ? 'promo' : ''}|${balance}`;
+  const amountFor = isPlanless ? `${studentId}|${period}|sin_plan` : `${studentId}|${period}|${usePromo ? 'promo' : ''}|${balance}`;
   if (form.dataset.amountFor !== amountFor) {
     amountInput.value = balance ? balance : '';
     form.dataset.amountFor = amountFor;
   }
   const typed = Number(amountInput.value);
   const typedValid = amountInput.value !== '' && Number.isFinite(typed) && typed > 0 && Math.abs(typed * 100 - Math.round(typed * 100)) < 1e-6;
+  if (isPlanless) {
+    setSubmitDisabled(!typedValid);
+    message.textContent = paidBefore
+      ? `${monthText}: este alumno no tiene plan asignado aún (ya tiene Q ${formatAmount(paidBefore)} registrados). Puedes agregar otro pago o abono libre y asignarle el plan después.`
+      : `${monthText}: alumno sin plan asignado. Escribe cuánto pagó (o toca una tarifa); podrás asignarle su plan después en «Completar datos».`;
+    return;
+  }
   const overBalance = typedValid && balance !== null && toCents(typed) > toCents(balance);
-  submitButton.disabled = paid || !balance || overBalance || (amountInput.value !== '' && !typedValid);
+  setSubmitDisabled(paid || !balance || overBalance || (amountInput.value !== '' && !typedValid));
   if (paid) {
     message.textContent = 'Este mes ya está pagado. El registro existente se conserva y no se puede reemplazar desde este formulario.';
     return;
   }
   if (required.amount === null) {
     message.textContent = required.source === 'sin_cuota'
-      ? (isSupabaseConnected && !studentById(studentId)?.plan
-          ? 'Este alumno todavía no tiene su plan cargado, así que no hay mensualidad que registrar. Cárgalo en «Completar datos» y vuelve a intentarlo.'
-          : `Este alumno no tiene mensualidad registrada para ${monthText}. Elige otro mes o revisa su plan.`)
+      ? `Este alumno no tiene mensualidad registrada para ${monthText}. Elige otro mes o revisa su plan.`
       : `El plan guardado de este alumno (${studentById(studentId)?.plan || 'sin nombre'}) no figura en el catálogo. No se le asigna una cuota: corrige el plan del alumno antes de registrar el pago.`;
     return;
   }
@@ -7473,7 +7968,7 @@ function openNewStudentModal() {
       <form id="studentForm">
         <div class="form-grid">
           <label class="field field--wide"><span>Nombre completo</span><input name="name" required placeholder="Nombre y apellido" /></label>
-          <label class="field"><span>Plan</span><select name="plan">${membershipPlans.map((item) => `<option ${item.id === DEFAULT_PLAN.id ? 'selected' : ''}>${escapeHtml(item.planName)}</option>`).join('')}</select></label>
+          <label class="field"><span>Plan</span><select name="plan"><option value="">Sin plan por ahora</option>${membershipPlans.map((item) => `<option ${item.id === DEFAULT_PLAN.id ? 'selected' : ''}>${escapeHtml(item.planName)}</option>`).join('')}</select></label>
           <label class="field"><span>Teléfono</span><input name="phone" inputmode="tel" placeholder="5555-0000" /></label>
           <label class="field field--wide"><span>Notas internas</span><textarea name="notes" placeholder="Opcional"></textarea></label>
         </div>
@@ -7646,10 +8141,11 @@ function studentDetailLines(student) {
     }
   }
   const emergency = [student.emergencyName, student.emergencyPhone].filter(Boolean).join(' · ') || pending;
+  const hasPaidMonth = monthlyPaymentFor(student.id)?.status === 'Pagado';
   const lines = [
     ['Teléfono', student.phone || pending],
     ['Nivel', student.level && student.level !== 'Sin nivel' ? student.level : pending],
-    ['Estado de pago', isSupabaseConnected && !student.plan ? 'Sin plan cargado' : studentPaymentStatus(student.id)]
+    ['Estado de pago', isSupabaseConnected && !student.plan ? (hasPaidMonth ? 'Pagado este mes (falta asignar plan)' : 'Sin plan cargado') : studentPaymentStatus(student.id)]
   ];
   if (isSupabaseConnected) {
     lines.push(['Correo', student.email || pending], ['Cumpleaños', birth], ['Contacto de emergencia', emergency]);
@@ -8706,14 +9202,8 @@ function openProfile() {
         </section>
         <form id="changePasswordForm" class="modal-form" style="margin-top:18px">
           <p class="eyebrow">Cambiar contraseña</p>
-          <label class="field">
-            <span>Nueva contraseña</span>
-            <input class="input" type="password" name="password" required minlength="8" autocomplete="new-password" />
-          </label>
-          <label class="field">
-            <span>Repite la nueva contraseña</span>
-            <input class="input" type="password" name="confirm" required minlength="8" autocomplete="new-password" />
-          </label>
+          ${passwordFieldMarkup({ id: 'changePasswordInput', name: 'password', label: 'Nueva contraseña', autocomplete: 'new-password', minlength: 8, required: true })}
+          ${passwordFieldMarkup({ id: 'changePasswordConfirm', name: 'confirm', label: 'Repite la nueva contraseña', autocomplete: 'new-password', minlength: 8, required: true })}
           <p class="payment-meta" id="changePasswordMessage" role="status"></p>
           <div class="form-actions">
             <button class="button button--light" type="submit" id="changePasswordSubmit">Guardar contraseña</button>
@@ -9012,6 +9502,16 @@ function handleModalClick(event) {
     return;
   }
   if (event.target.closest('[data-retry-validate]')) return openValidatePassModal(null);
+  const quickAmountBtn = event.target.closest('[data-quick-amount]');
+  if (quickAmountBtn) {
+    const form = quickAmountBtn.closest('#paymentForm');
+    if (form?.elements.amount) {
+      form.elements.amount.value = quickAmountBtn.dataset.quickAmount;
+      updatePaymentForm();
+      form.elements.amount.focus();
+    }
+    return;
+  }
   if (event.target.closest('[data-close-modal]')) return closeModal();
   if (event.target.closest('#simulateScan')) return simulateScan();
   if (event.target.closest('#confirmReset')) return resetDemo();
@@ -9078,12 +9578,12 @@ function requiredPaymentFor(studentId, period) {
     }
     if (!mem) {
       // Sin mensualidad del mes: el pago la abre con el último plan no cancelado
-      // (migración 015, igual que «Abrir cobros»). Sin plan no hay cuota que inventar.
+      // (migración 015, igual que «Abrir cobros»). Sin plan se registra con monto libre.
       const openPlan = planByName(student?.activePlan === undefined ? student?.plan : student.activePlan);
       if (openPlan && Number.isFinite(openPlan.price) && openPlan.price > 0) {
         return { existing, plan: openPlan, source: 'abrir_mes', amount: openPlan.price, period };
       }
-      return { existing, plan, source: student?.plan && !openPlan ? 'plan_desconocido' : 'sin_cuota', amount: null, period };
+      return { existing, plan, source: student?.plan && !openPlan ? 'plan_desconocido' : 'sin_plan', amount: null, period };
     }
     if (!Number.isFinite(Number(mem.price))) {
       return {
@@ -9105,7 +9605,7 @@ function requiredPaymentFor(studentId, period) {
 
   // En modo demo / almacenamiento local:
   // Si existe una obligación registrada para ese mes en particular, esa es su cuota.
-  if (existing && Number.isFinite(existing.amount)) {
+  if (existing && Number.isFinite(existing.amount) && !existing.withoutPlan) {
     return {
       existing,
       plan,
@@ -9115,12 +9615,11 @@ function requiredPaymentFor(studentId, period) {
     };
   }
 
-  // Si no hay deuda previa, se usa el plan vigente (igual que la base desde la 015).
-  // Un plan fuera del catálogo no tiene cuota conocida: no se inventa.
+  // Si no hay deuda previa, se usa el plan vigente; sin plan queda en monto libre.
   return {
-    existing: null,
+    existing: existing || null,
     plan,
-    source: Number.isFinite(plan.price) ? 'plan' : (student?.plan ? 'plan_desconocido' : 'sin_cuota'),
+    source: Number.isFinite(plan.price) ? 'plan' : (student?.plan ? 'plan_desconocido' : 'sin_plan'),
     amount: Number.isFinite(plan.price) ? plan.price : null,
     period
   };
@@ -9152,13 +9651,16 @@ function preparePaymentRecord({ studentId, period, amount, method, reference = '
   if (!PAYMENT_METHODS.includes(method)) throw new Error('Método de pago no válido.');
   const required = requiredPaymentFor(student.id, period);
   const existing = required.existing;
-  if (existing?.status === 'Pagado') throw new Error('Este mes ya está pagado. El registro existente no se reemplazó.');
-  if (required.amount === null) throw new Error(unpayableMonthMessage(required, student));
-  const balance = roundMoney(required.amount - paidAmountOf(existing));
-  const month = monthLabel(parseDayKey(`${period}-01`));
-  if (balance <= 0) throw new Error(`La mensualidad de ${month} ya está cubierta.`);
-  if (toCents(amount) > toCents(balance)) {
-    throw new Error(`El saldo de ${month} es Q ${formatAmount(balance)}. Registra hasta ese monto: lo que sobre va en otro mes o en otro concepto.`);
+  const isPlanless = required.source === 'sin_plan';
+  if (!isPlanless && existing?.status === 'Pagado') throw new Error('Este mes ya está pagado. El registro existente no se reemplazó.');
+  if (!isPlanless && required.amount === null) throw new Error(unpayableMonthMessage(required, student));
+  if (!isPlanless) {
+    const balance = roundMoney(required.amount - paidAmountOf(existing));
+    const month = monthLabel(parseDayKey(`${period}-01`));
+    if (balance <= 0) throw new Error(`La mensualidad de ${month} ya está cubierta.`);
+    if (toCents(amount) > toCents(balance)) {
+      throw new Error(`El saldo de ${month} es Q ${formatAmount(balance)}. Registra hasta ese monto: lo que sobre va en otro mes o en otro concepto.`);
+    }
   }
   const abono = {
     id: nextPaymentId(),
@@ -9176,17 +9678,20 @@ function buildMonthRecord({ student, required, existing, abono }) {
   const previous = abonosOf(existing);
   const abonos = abono.key && previous.some((item) => item.key === abono.key) ? previous : [...previous, abono];
   const paidAmount = roundMoney(abonos.reduce((sum, item) => sum + item.amount, 0));
-  const complete = toCents(paidAmount) >= toCents(required.amount);
+  const isPlanless = required.source === 'sin_plan';
+  const quota = isPlanless ? paidAmount : required.amount;
+  const complete = abonos.length > 0 && (isPlanless || toCents(paidAmount) >= toCents(quota));
   const period = required.period;
   const last = abonos[abonos.length - 1];
   return {
     ...(existing || {}),
     id: existing?.id || abono.id,
+    withoutPlan: isPlanless,
     studentId: student.id,
     student: student.name,
     month: monthLabel(parseDayKey(`${period}-01`)),
     period,
-    amount: required.amount,
+    amount: quota,
     paidAmount,
     abonos,
     method: complete ? abonosMethodLabel(abonos) : 'Pendiente',
@@ -9253,7 +9758,8 @@ function applyPromoLocally(studentId, period, price) {
 
 async function handleExtraPaymentSubmit(form, data) {
   const message = document.querySelector('#paymentFormMessage');
-  const submitBtn = form.querySelector('button[type="submit"]');
+  const submitButtons = form.querySelectorAll('button[type="submit"]');
+  const primarySubmitBtn = form.querySelector('button[type="submit"]:not([data-keep-open])') || submitButtons[0];
   const concept = String(data.get('concept'));
   const extra = EXTRA_PAYMENT_CONCEPTS[concept];
   const student = studentById(data.get('studentId'));
@@ -9279,8 +9785,8 @@ async function handleExtraPaymentSubmit(form, data) {
     date: shortDate(TODAY)
   };
   if (isSupabaseConnected) {
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Guardando en la nube...';
+    submitButtons.forEach((btn) => { btn.disabled = true; });
+    if (primarySubmitBtn) primarySubmitBtn.textContent = 'Guardando en la nube...';
     try {
       const result = await registerExtraPayment({
         studentCardId: student.id,
@@ -9298,8 +9804,8 @@ async function handleExtraPaymentSubmit(form, data) {
       }
       track('payment_registered', { source: 'registrar', concept, method, amount: record.amount });
     } catch (err) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Guardar pago';
+      submitButtons.forEach((btn) => { btn.disabled = false; });
+      if (primarySubmitBtn) primarySubmitBtn.textContent = 'Guardar pago';
       message.textContent = `Error remoto: ${err.message}. Puedes corregir o reintentar sin duplicar.`;
       return;
     }
@@ -9319,7 +9825,9 @@ async function handlePaymentSubmit(event) {
   const form = event.target;
   const data = new FormData(form);
   const message = document.querySelector('#paymentFormMessage');
-  const submitBtn = form.querySelector('button[type="submit"]');
+  const submitButtons = form.querySelectorAll('button[type="submit"]');
+  const primarySubmitBtn = form.querySelector('button[type="submit"]:not([data-keep-open])') || submitButtons[0];
+  const keepOpen = event.submitter?.dataset.keepOpen === '1';
 
   if ((data.get('concept') || 'mensualidad') !== 'mensualidad') return handleExtraPaymentSubmit(form, data);
 
@@ -9330,10 +9838,10 @@ async function handlePaymentSubmit(event) {
     const promoPrice = SCHEDULE_FEES.newStudentFirstMonth;
     if (isSupabaseConnected) {
       try {
-        submitBtn.disabled = true;
+        submitButtons.forEach((btn) => { btn.disabled = true; });
         await applyNewStudentPromo(promoStudentId, promoPeriod, promoPrice);
       } catch (err) {
-        submitBtn.disabled = false;
+        submitButtons.forEach((btn) => { btn.disabled = false; });
         message.textContent = `No se pudo aplicar la promoción: ${err.message}`;
         return;
       }
@@ -9368,10 +9876,8 @@ async function handlePaymentSubmit(event) {
       form.dataset.attemptKey = `PAY-${student.id}-${prepared.required.period}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     }
     try {
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Guardando en la nube...';
-      }
+      submitButtons.forEach((btn) => { btn.disabled = true; });
+      if (primarySubmitBtn) primarySubmitBtn.textContent = 'Guardando en la nube...';
       if (message) message.textContent = '';
       const serverResult = await syncRemotePayment({
         studentCardId: student.id,
@@ -9399,10 +9905,8 @@ async function handlePaymentSubmit(event) {
         showToast('Pago ya confirmado', `Este pago de ${student.name} ya estaba guardado (${abono.date}). No se registró dos veces.`);
       }
     } catch (err) {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Guardar pago';
-      }
+      submitButtons.forEach((btn) => { btn.disabled = false; });
+      if (primarySubmitBtn) primarySubmitBtn.textContent = 'Guardar pago';
       if (message) {
         message.textContent = `${paymentErrorText(err)} Puedes corregir o reintentar sin duplicar.`;
       }
@@ -9426,10 +9930,31 @@ async function handlePaymentSubmit(event) {
   if (isSupabaseConnected && !isDuplicatePayment) {
     track('payment_registered', { source: 'registrar', concept: 'mensualidad', method: abono.method, amount: abono.amount, partial: balance > 0 });
   }
-  closeModal();
-  showToast(balance ? 'Abono guardado' : 'Pago guardado', balance
+  const toastTitle = balance ? 'Abono guardado' : 'Pago guardado';
+  const toastBody = balance
     ? `${student.name} · Q ${formatAmount(abono.amount)} · ${abono.method}. Saldo de ${record.month}: Q ${formatAmount(balance)}.`
-    : `${student.name} · Q ${formatAmount(abono.amount)} · ${abono.method}. ${record.month} queda pagado.`);
+    : `${student.name} · Q ${formatAmount(abono.amount)} · ${abono.method}. ${record.month} queda pagado.`;
+  if (keepOpen) {
+    if (primarySubmitBtn) primarySubmitBtn.textContent = 'Guardar pago';
+    form.elements.amount.value = '';
+    form.elements.reference.value = '';
+    delete form.dataset.amountFor;
+    delete form.dataset.attempt;
+    delete form.dataset.attemptKey;
+    const searchInput = form.querySelector('.student-search-input');
+    if (searchInput) {
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    updatePaymentForm();
+    showToast(toastTitle, toastBody);
+    renderApp();
+    (searchInput || form.elements.studentId)?.focus();
+    if (isSupabaseConnected) refreshRemotePayments();
+    return;
+  }
+  closeModal();
+  showToast(toastTitle, toastBody);
   renderAndFocus();
   if (isSupabaseConnected) refreshRemotePayments();
 }
@@ -9438,6 +9963,9 @@ async function handlePaymentSubmit(event) {
 // vieja rechaza cualquier monto distinto de la cuota exacta o un segundo pago del mes.
 function paymentErrorText(err) {
   const text = String(err?.message || '');
+  if (/Este alumno no tiene plan cargado/i.test(text)) {
+    return 'Para registrar pagos sin plan en la nube falta correr la migración 019 (docs/migrations/019_pagos_sin_plan.sql) en Supabase.';
+  }
   if (/no coincide con la cuota exacta|ya existe un pago registrado para este alumno en el período|No se encontró una cuota o membresía registrada/i.test(text)) {
     return 'La base todavía no acepta abonos ni montos distintos de la cuota: falta correr la migración 015 (docs/migrations/015_abonos_y_conciliacion.sql) en Supabase.';
   }
@@ -9469,8 +9997,9 @@ async function handleStudentSubmit(event) {
     if (message) message.textContent = 'Escribe el nombre completo del alumno.';
     return;
   }
-  const selectedPlanName = PLAN_NAMES.includes(String(data.get('plan'))) ? String(data.get('plan')) : DEFAULT_PLAN.planName;
-  const selectedPlan = planByName(selectedPlanName);
+  const rawPlan = String(data.get('plan') || '').trim();
+  const selectedPlanName = PLAN_NAMES.includes(rawPlan) ? rawPlan : null;
+  const selectedPlan = selectedPlanName ? planByName(selectedPlanName) : null;
 
   const student = {
     id: nextStudentId(),
@@ -9508,7 +10037,7 @@ async function handleStudentSubmit(event) {
         notes: student.notes
       });
       remoteConfirmed = true;
-      track('student_created', { plan: student.plan, level: student.level });
+      track('student_created', { plan: student.plan || 'sin_plan', level: student.level });
     } catch (err) {
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -9953,6 +10482,48 @@ function handleContentClick(event) {
   const ddSave = find('[data-dd-save]');
   if (ddSave) return saveAcademyDataRow(ddSave.dataset.ddSave);
   if (find('[data-dd-save-all]')) return saveAllAcademyData();
+  if (find('[data-dd-suggest-plans]')) return applyAcademyDataSuggestedPlans();
+  const ddApplyPlan = find('[data-dd-apply-plan]');
+  if (ddApplyPlan) {
+    const student = studentById(ddApplyPlan.dataset.ddApplyPlan);
+    if (student) {
+      const draft = { ...academyDataDraft(student), planId: ddApplyPlan.dataset.planId };
+      academyDataDrafts.set(student.id, draft);
+      academyDataSaved.delete(student.id);
+      refreshAcademyDataRow(student.id);
+    }
+    return;
+  }
+  const payTab = find('[data-pay-tab]');
+  if (payTab) {
+    paymentsTab = payTab.dataset.payTab;
+    return renderApp();
+  }
+  const qpFilter = find('[data-qp-filter]');
+  if (qpFilter) {
+    quickPayFilter = qpFilter.dataset.qpFilter;
+    elements.content.querySelectorAll('[data-qp-filter]').forEach((chip) => {
+      chip.classList.toggle('is-active', chip === qpFilter);
+      chip.setAttribute('aria-pressed', String(chip === qpFilter));
+    });
+    return refreshQuickPayView();
+  }
+  const qpFill = find('[data-qp-fill]');
+  if (qpFill) {
+    const period = activeQuickPayPeriod();
+    const student = studentById(qpFill.dataset.qpFill);
+    if (student) {
+      const key = quickPayKey(student.id, period);
+      const draft = { ...quickPayDraft(student, period), amount: qpFill.dataset.qpAmount };
+      quickPayDrafts.set(key, draft);
+      quickPaySaved.delete(key);
+      refreshQuickPayRow(student.id);
+    }
+    return;
+  }
+  const qpSave = find('[data-qp-save]');
+  if (qpSave) return saveQuickPayRow(qpSave.dataset.qpSave);
+  if (find('[data-qp-save-all]')) return saveAllQuickPays();
   if (find('[data-reconcile-register]')) return registerReconcileItems();
   if (find('[data-reconcile-reset]')) {
     reconcile = null;
@@ -10180,7 +10751,13 @@ function handleContentInput(event) {
     refreshAcademyDataView();
     return;
   }
+  if (event.target.id === 'quickPaySearch') {
+    quickPayQuery = event.target.value;
+    refreshQuickPayView();
+    return;
+  }
   if (event.target.matches('input[data-dd-field]')) handleAcademyDataChange(event.target);
+  if (event.target.matches('input[data-qp-field]')) handleQuickPayChange(event.target);
   if (event.target.matches('#reconcileForm textarea[name="raw"]')) reconcileState().raw = event.target.value;
 }
 
@@ -10223,7 +10800,16 @@ elements.content.addEventListener('change', (event) => {
     feedbackInboxAt = 0;
     return loadFeedbackInbox();
   }
-  if (event.target.matches('select[data-dd-field]')) return handleAcademyDataChange(event.target);
+  if (event.target.matches('select[data-dd-field], input[data-dd-field][type="checkbox"]')) return handleAcademyDataChange(event.target);
+  if (event.target.id === 'quickPayPeriod') {
+    quickPayPeriod = event.target.value;
+    return renderApp();
+  }
+  if (event.target.id === 'quickPayDefaultMethod') {
+    quickPayDefaultMethod = event.target.value;
+    return refreshQuickPayView();
+  }
+  if (event.target.matches('select[data-qp-field]')) return handleQuickPayChange(event.target);
   if (event.target.matches('#reconcileForm input[type="file"]')) return handleReconcileFile(event.target);
   if (event.target.matches('#reconcileForm select, [data-reconcile-map], [data-reconcile-student], [data-reconcile-period], [data-reconcile-include]')) return handleReconcileChange(event.target);
   if (event.target.matches('[data-assign-teacher]')) return handleAssignTeacher(event.target);
@@ -10487,6 +11073,7 @@ function showNewPasswordStep(firstName, typedPassword = '') {
   initialPassword = typedPassword;
   const form = document.querySelector('#accessNewPasswordForm');
   if (!form) return enterDemo(activeRole, 'inicio');
+  resetPasswordToggles(form);
   document.querySelector('#accessLoginForm').hidden = true;
   document.querySelectorAll('[data-first-login-hide]').forEach((el) => { el.hidden = true; });
   document.querySelector('#accessNewPasswordGreeting').textContent = firstName ? `Hola, ${firstName}.` : 'Hola.';
@@ -10586,10 +11173,7 @@ function openAuthModal() {
             <span>Correo electrónico</span>
             <input class="input" type="email" name="email" required autocomplete="username" placeholder="ejemplo@inmotion.gt" />
           </label>
-          <label class="field">
-            <span>Contraseña</span>
-            <input class="input" type="password" name="password" required autocomplete="current-password" placeholder="••••••••" />
-          </label>
+          ${passwordFieldMarkup({ id: 'authLoginPassword', name: 'password', label: 'Contraseña', autocomplete: 'current-password', required: true, placeholder: '••••••••' })}
           <p class="payment-meta" id="authErrorMessage" role="status" style="color:var(--red)"></p>
           <div class="form-actions">
             <button class="button button--light" type="button" data-close-modal>Cancelar</button>

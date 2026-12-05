@@ -108,6 +108,13 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    `state.payments` es la mensualidad de un alumno en un mes: `amount` es la cuota,
    `abonos` los pagos y `paidAmount` su suma (`paidAmountOf`, `balanceOf`). Si el mes no tiene
    mensualidad, el pago la abre con el último plan del alumno (como «Abrir cobros»).
+   **Pagos sin plan y enlace posterior (migración 019, decidido por Mariano el 02/12/2026).**
+   El pago ya no depende de tener plan cargado: tanto `+ Registrar pago`, la pestaña
+   «Carga rápida» de Pagos (`renderQuickPaymentsTab`) y «Conciliar listados» aceptan pagos
+   de mensualidad con monto libre (`membership_id = null` en `payments`) aunque el alumno no
+   tenga plan. Luego, en «Completar datos», la app sugiere el plan según el monto pagado
+   (`suggestedPlanForAmount`) y `assign_student_plan_period` crea la mensualidad, enlaza los
+   pagos sueltos del mes y recalcula si ya quedó `active` (Pagado) o `past_due` (con saldo).
    Métodos: Transferencia, Efectivo, Tarjeta, VisaLink y Débito automático (`PAYMENT_METHODS`).
    **Conciliar listados** (ruta oculta `conciliar`, botón en Pagos): el día 5 la academia
    comparte los listados de VisaLink y de transferencias; se pegan desde Excel o se suben en
@@ -158,7 +165,8 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - El tablero «Uso de la app» vive en el menú lateral de administración (`admin:analitica`).
     - Todo evento nuevo debe documentarse en la sección 5 de `docs/analitica/ESPECIFICACION.md`.
 16. **Comentarios de alumnos (migración 018).** Alumnos, encargados y maestros mandan comentarios desde la tarjeta «¿Cómo vamos?» en su Inicio (y desde «Mis datos y contraseña») vía `submit_feedback`, con opción anónima que no guarda autor ni nivel y llega al día siguiente. La bandeja «Comentarios» (`admin:comentarios`, solo menú lateral) es exclusiva de administración para filtrar, cambiar estado y responder dentro de la app (`feedback_inbox`, `feedback_update`). Los comentarios nunca se registran en la analítica de uso (017) para preservar el anonimato.
-17. **Autorización de cámara (migración 014).** Antes de usar reconocimiento facial para la
+17. **Navidad (1 dic – 6 ene).** El `<head>` de `academia/index.html` pone `html[data-season="navidad"]` por fecha de Guatemala y cambia ícono y manifest; el logo de acceso, los adornos de la intro y la nieve salen de `academia/assets/navidad/`. Se apaga solo. `?navidad=1`/`?navidad=0` para probar. Detalle en `docs/navidad.md`.
+18. **Autorización de cámara (migración 014).** Antes de usar reconocimiento facial para la
    asistencia, cada alumno acepta o no en la app (tarjeta en su Inicio y «Mis datos y
    contraseña»; `openFaceConsentModal`). El texto vive en `FACE_CONSENT_POINTS` y su versión en
    `FACE_CONSENT_VERSION`: si cambia lo que promete el texto, se sube la versión y se vuelve a
