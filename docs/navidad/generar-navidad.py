@@ -57,7 +57,7 @@ def holly(x, y, s=1.0, r=0):
 
 def hat():
     # Gorro de Santa sobre el «in» (punto de la i ≈ 291,62)
-    return ('<g class="xm-hat" transform="translate(292 74) rotate(-14) scale(.82)">'
+    return ('<g class="xm-hat" transform="translate(290 62) rotate(-14) scale(.8)">'
             '<path d="M-38 0 C-34 -34 -6 -62 26 -56 C44 -52 56 -36 62 -18 C52 -28 40 -32 30 -26 C34 -16 36 -8 38 0Z" fill="#d6101c"/>'
             '<path d="M-20 -30 C-6 -48 12 -54 26 -50" stroke="#ff4a52" stroke-width="5" fill="none" stroke-linecap="round" opacity=".55"/>'
             '<circle cx="64" cy="-14" r="11" fill="#fff"/>'
@@ -123,18 +123,17 @@ STYLE = '''<style>
 .xm-glow { opacity: .3; }
 .xm-light .xm-bulb { opacity: .55; }
 .xm-light .xm-glow, .xm-light .xm-bulb { animation: xmTwinkle 1.6s ease-in-out var(--d, 0s) infinite alternate; }
-.xm-spark { animation: xmSpark 2.2s ease-in-out var(--d, 0s) infinite; transform-box: fill-box; transform-origin: center; }
+.xm-spark { opacity: .9; }
 @keyframes xmTwinkle { 0%, 35% { opacity: .35; } 100% { opacity: 1; } }
-@keyframes xmSpark { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .xm-light .xm-glow, .xm-light .xm-bulb, .xm-spark { animation: none; opacity: .9; }
+  .xm-light .xm-glow, .xm-light .xm-bulb { animation: none; opacity: .9; }
 }
 </style>'''
 VB = '40 -10 1080 480'
 if __name__ == '__main__':
     what = sys.argv[1]
     if what == 'logo':
-        print(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VB}" role="img" aria-label="In Motion Dance Academy · Navidad">\n<title>In Motion Dance Academy · Navidad</title>\n{STYLE}\n{logo_inner}\n{deco()}\n</svg>')
+        print(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VB}" role="img" aria-label="In Motion Dance Academy · Navidad">\n<title>In Motion Dance Academy · Navidad</title>\n<!-- Logo + adornos navideños (foquitos que titilan). Generado; ver docs/navidad.md -->\n{STYLE}\n{logo_inner}\n{deco()}\n</svg>')
     elif what == 'frag':
         print(deco())
 
