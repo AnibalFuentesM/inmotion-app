@@ -2383,10 +2383,10 @@ function enterDemo(role, route = 'inicio') {
 // salir solo después de `until`. Para un anuncio nuevo, cambia id, imagen, texto alternativo
 // (en index.html) y fecha; con `PROMO = null` no sale nada.
 const PROMO = {
-  id: 'talleres-nov-dic-2026',
-  image: './assets/anuncios/talleres-nov-dic-2026.webp',
-  until: new Date('2026-12-08T22:00:00-06:00'), // fin del último taller (Merengue), hora de Guatemala
-  reserveUrl: 'https://wa.me/50252107432?text=' + encodeURIComponent('Hola, quiero reservar mi cupo para los talleres de baile de noviembre y diciembre.')
+  id: 'convivio-dic-2026',
+  image: './assets/anuncios/convivio-dic-2026.webp',
+  until: new Date('2026-12-16T23:00:00-06:00'), // fin del convivio (miércoles 16 de diciembre, 11 pm), hora de Guatemala
+  reserveUrl: 'https://wa.me/50252107432?text=' + encodeURIComponent('Hola, quiero ir al Convivio In Motion del miércoles 16 de diciembre en Kaya.')
 };
 let promoCheckedThisLoad = false;
 
