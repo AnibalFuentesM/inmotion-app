@@ -166,6 +166,16 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - Todo evento nuevo debe documentarse en la sección 5 de `docs/analitica/ESPECIFICACION.md`.
 16. **Comentarios de alumnos (migración 018).** Alumnos, encargados y maestros mandan comentarios desde la tarjeta «¿Cómo vamos?» en su Inicio (y desde «Mis datos y contraseña») vía `submit_feedback`, con opción anónima que no guarda autor ni nivel y llega al día siguiente. La bandeja «Comentarios» (`admin:comentarios`, solo menú lateral) es exclusiva de administración para filtrar, cambiar estado y responder dentro de la app (`feedback_inbox`, `feedback_update`). Los comentarios nunca se registran en la analítica de uso (017) para preservar el anonimato.
 17. **Navidad (1 dic – 6 ene).** El `<head>` de `academia/index.html` pone `html[data-season="navidad"]` por fecha de Guatemala y cambia ícono y manifest; el logo de acceso, los adornos de la intro y la nieve salen de `academia/assets/navidad/`. Se apaga solo. `?navidad=1`/`?navidad=0` para probar. Detalle en `docs/navidad.md`.
+18. **Autorización de cámara (migración 014).** Antes de usar reconocimiento facial para la
+   asistencia, cada alumno acepta o no en la app (tarjeta en su Inicio y «Mis datos y
+   contraseña»; `openFaceConsentModal`). El texto vive en `FACE_CONSENT_POINTS` y su versión en
+   `FACE_CONSENT_VERSION`: si cambia lo que promete el texto, se sube la versión y se vuelve a
+   preguntar a quien había aceptado. La base guarda solo el historial de decisiones
+   (`face_consents`, escribe únicamente `set_my_face_consent`); nunca fotos ni plantillas de
+   rostro, que viven en la computadora de la academia. Menores (fecha de nacimiento, plan Teens
+   In Motion o la casilla) necesitan nombre y parentesco de quien autoriza. Administración ve el
+   estado en Asistencia (`face_consent_status`). Sin 014 nada de esto aparece. La cámara todavía
+   no marca asistencia.
 
 ## Convenciones
 
