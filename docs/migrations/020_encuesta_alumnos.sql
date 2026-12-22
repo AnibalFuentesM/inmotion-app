@@ -54,7 +54,7 @@ revoke all on public.survey_responses from anon, authenticated;
 insert into public.surveys (id, title, opens_at, closes_at, questions) values (
   'plan-2027',
   'Ayúdanos a planear tu 2027',
-  '2027-01-04 00:00:00-06',
+  '2026-12-22 00:00:00-06',
   '2027-01-19 00:00:00-06',  -- hasta el 18 de enero inclusive, hora de Guatemala
   '{
     "baile": {"type": "choice", "max": 3, "options": ["salsa", "bachata", "bachata_sensual", "salsa_cubana", "pachanga", "merengue", "lady_style", "urbano", "kpop", "otro"]},

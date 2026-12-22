@@ -12939,7 +12939,7 @@ async function handleSurveySubmit(event) {
 
 // Resultados ficticios para `?demo`.
 const SURVEY_DEMO_RESULTS = {
-  opens_at: '2027-01-04T00:00:00-06:00', closes_at: '2027-01-19T00:00:00-06:00',
+  opens_at: '2026-12-22T00:00:00-06:00', closes_at: '2027-01-19T00:00:00-06:00',
   total: 24, min: 5, ready: true, students: 60,
   answered: { baile: 24, dias: 22, horario: 22, ritmo: 23, actividades: 20, app: 18, recomienda: 21 },
   counts: {
