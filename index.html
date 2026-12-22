@@ -33,6 +33,21 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+  <script>
+    // Navidad: del 1 de diciembre al 6 de enero (hora de Guatemala) el ícono lleva adornos,
+    // igual que en academia/index.html. ?navidad=1 / ?navidad=0 lo fuerza para probar.
+    (function () {
+      var force = new URLSearchParams(location.search).get('navidad');
+      var gt = new Date(Date.now() - 6 * 3600 * 1000);
+      var m = gt.getUTCMonth(), d = gt.getUTCDate();
+      var on = force === '1' ? true : force === '0' ? false : (m === 11 || (m === 0 && d <= 6));
+      if (!on) return;
+      var swap = function (sel, href) { var el = document.querySelector(sel); if (el) el.href = href; };
+      swap('link[rel="manifest"]', './manifest-navidad.json');
+      swap('link[rel="apple-touch-icon"]', './assets/icons/navidad/icon-180.png');
+      swap('link[rel="icon"]', './assets/icons/navidad/icon-192.png');
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap"
     rel="stylesheet" />

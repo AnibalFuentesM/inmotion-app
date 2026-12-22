@@ -166,10 +166,11 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - El tablero «Uso de la app» vive en el menú lateral de administración (`admin:analitica`).
     - Todo evento nuevo debe documentarse en la sección 5 de `docs/analitica/ESPECIFICACION.md`.
 16. **Comentarios de alumnos (migración 018).** Alumnos, encargados y maestros mandan comentarios desde la tarjeta «¿Cómo vamos?» en su Inicio (y desde «Mis datos y contraseña») vía `submit_feedback`, con opción anónima que no guarda autor ni nivel y llega al día siguiente. La bandeja «Comentarios» (`admin:comentarios`, solo menú lateral) es exclusiva de administración para filtrar, cambiar estado y responder dentro de la app (`feedback_inbox`, `feedback_update`). Los comentarios nunca se registran en la analítica de uso (017) para preservar el anonimato.
-17. **Encuesta de alumnos (migración 020).** El alumno la contesta desde una tarjeta en su Inicio (`surveyCard`), una sola vez; «Ahora no» la esconde 3 días en ese dispositivo. Administración ve solo totales en «Encuesta» (`admin:encuesta`, menú lateral), desde 5 respuestas.
+17. **Navidad (1 dic – 6 ene).** El `<head>` de `academia/index.html` pone `html[data-season="navidad"]` por fecha de Guatemala y cambia ícono y manifest; el logo de acceso, los adornos de la intro y la nieve salen de `academia/assets/navidad/`. Se apaga solo. `?navidad=1`/`?navidad=0` para probar. Detalle en `docs/navidad.md`.
+18. **Encuesta de alumnos (migración 020).** El alumno la contesta desde una tarjeta en su Inicio (`surveyCard`), una sola vez; «Ahora no» la esconde 3 días en ese dispositivo. Administración ve solo totales en «Encuesta» (`admin:encuesta`, menú lateral), desde 5 respuestas.
     - Es anónima: `survey_participants` guarda quién contestó y `survey_responses` qué se contestó, sin nada que los una ni fecha. No agregar autor, hora ni eventos de analítica.
     - Fechas y opciones válidas están en la tabla `surveys`; los textos, en `SURVEY` de `academy.js`. Si cambia uno, cambia el otro.
-18. **Videos para practicar.** Están en `assets/practica/` y los sirve Vercel, no Supabase Storage, para no gastar la cuota de descarga del plan gratis.
+19. **Videos para practicar.** Están en `assets/practica/` y los sirve Vercel, no Supabase Storage, para no gastar la cuota de descarga del plan gratis.
     Antes de agregar uno, comprimirlo (H.264, 720p, CRF 30, `+faststart`; unos 10 MB por minuto) y dejar la carpeta por debajo de 100 MB. Los originales quedan en `assets/videos/`, fuera de git.
     Van en caché un año (`vercel.json`): para cambiar un video se sube con otro nombre y se actualizan `app.js` y `video-steps.js`.
 
