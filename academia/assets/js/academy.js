@@ -45,7 +45,10 @@ import {
   fetchMyFeedback,
   markFeedbackRepliesSeen,
   fetchFeedbackInbox,
-  updateFeedback
+  updateFeedback,
+  fetchMySurvey,
+  submitSurvey,
+  fetchSurveyResults
 } from './supabase.js';
 import {
   track,
@@ -116,6 +119,8 @@ function clearCurrentSessionState() {
   feedbackInbox = null;
   feedbackInboxAt = 0;
   feedbackInboxKey = '';
+  surveyOpen = DEMO_MODE;
+  surveyDraft = {};
 }
 let TODAY = new Date();
 const WEEKDAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -144,7 +149,7 @@ const roleConfig = {
       ['inicio', 'Inicio', 'home'],
       ['clases', 'Clases', 'calendar'],
       ['planes', 'Planes', 'money'],
-      ['carnet', 'Carnet QR', 'card']
+      ['carnet', 'Carné QR', 'card']
     ]
   },
   teacher: {
@@ -169,6 +174,7 @@ const roleConfig = {
       // datos reales Pases sale de la barra y «Datos» ocupa su lugar.
       ['datos', 'Completar datos', 'edit', { sidebarOnly: 'demo', shortLabel: 'Datos' }],
       ['comentarios', 'Comentarios', 'chat', { sidebarOnly: true }],
+      ['encuesta', 'Encuesta', 'list', { sidebarOnly: true }],
       ['analitica', 'Uso de la app', 'chart', { sidebarOnly: true }]
     ]
   },
@@ -2084,6 +2090,34 @@ const FEEDBACK_TOPICS = [
   ['academia', 'La academia (horarios, salón, atención)'],
   ['otro', 'Otra cosa']
 ];
+// Encuesta de alumnos (migración 020). La base decide si está abierta y si ya se contestó.
+// Los ids y las opciones se repiten en la tabla `surveys`: si cambia uno, cambia el otro.
+// `sub`: va pegada a la pregunta anterior, sin número propio.
+let surveyOpen = DEMO_MODE;
+let surveyDraft = {};
+const SURVEY_LATER_DAYS = 3;
+const SURVEY = {
+  id: 'plan-2027',
+  title: 'Ayúdanos a planear tu 2027',
+  questions: [
+    { id: 'baile', type: 'choice', max: 3, label: '¿Qué te gustaría bailar más?', help: 'Elige hasta 3.', options: [
+      ['salsa', 'Salsa'], ['bachata', 'Bachata'], ['bachata_sensual', 'Bachata sensual'], ['salsa_cubana', 'Salsa cubana'],
+      ['pachanga', 'Pachanga'], ['merengue', 'Merengue'], ['lady_style', 'Lady style'], ['urbano', 'Urbano'], ['kpop', 'K-pop'], ['otro', 'Otro']] },
+    { id: 'baile_otro', type: 'text', max: 80, label: '¿Cuál otro ritmo?', showIf: ['baile', 'otro'], sub: true },
+    { id: 'dias', type: 'choice', max: 7, label: '¿Qué días te quedan mejor?', help: 'Elige todos los que quieras.', options: [
+      ['lunes', 'Lunes'], ['martes', 'Martes'], ['miercoles', 'Miércoles'], ['jueves', 'Jueves'], ['viernes', 'Viernes'], ['sabado', 'Sábado'], ['domingo', 'Domingo']] },
+    { id: 'horario', type: 'choice', max: 5, label: '¿Y a qué hora?', sub: true, options: [
+      ['manana', 'Mañana'], ['mediodia', 'Mediodía'], ['tarde', 'Tarde (2 a 6 pm)'], ['noche', 'Noche (6 a 8 pm)'], ['noche_tarde', 'Más noche (8 a 10 pm)']] },
+    { id: 'ritmo', type: 'choice', max: 1, label: '¿Cómo sientes el ritmo de tus clases?', options: [
+      ['lento', 'Muy lento'], ['bien', 'Va bien'], ['rapido', 'Muy rápido']] },
+    { id: 'actividades', type: 'choice', max: 5, label: '¿Qué actividades te interesan?', help: 'Elige todas las que quieras.', options: [
+      ['talleres', 'Talleres'], ['sociales', 'Sociales'], ['presentaciones', 'Presentaciones'], ['privadas', 'Clases privadas'], ['salidas', 'Salidas a bailar']] },
+    { id: 'app', type: 'choice', max: 7, label: '¿Qué mejorarías de la app?', help: 'Elige todo lo que quieras.', options: [
+      ['videos', 'Videos'], ['horarios', 'Horarios'], ['pagos', 'Pagos'], ['musica', 'Música'], ['avisos', 'Avisos'], ['otra', 'Otra cosa'], ['nada', 'Está bien así']] },
+    { id: 'recomienda', type: 'scale', max: 10, label: '¿Qué tan probable es que nos recomiendes?', help: '0 es nada probable; 10, seguro que sí.' },
+    { id: 'cambio', type: 'text', max: 500, long: true, label: 'Si pudieras cambiar una sola cosa de In Motion, ¿cuál sería?' }
+  ]
+};
 const FEEDBACK_STATUS_LABELS = { nuevo: 'Nuevo', leido: 'Leído', resuelto: 'Resuelto' };
 
 // Lo que todavía no funciona va en una sola línea al pie del inicio del alumno,
@@ -2381,12 +2415,13 @@ function enterDemo(role, route = 'inicio') {
 
 // Anuncio emergente al entrar a la app: sale una vez al día por dispositivo y deja de
 // salir solo después de `until`. Para un anuncio nuevo, cambia id, imagen, texto alternativo
-// (en index.html) y fecha; con `PROMO = null` no sale nada.
+// (en index.html), fecha, enlace de reserva y texto del botón de cerrar; con `PROMO = null` no sale nada.
 const PROMO = {
-  id: 'talleres-nov-dic-2026',
-  image: './assets/anuncios/talleres-nov-dic-2026.webp',
-  until: new Date('2026-12-08T22:00:00-06:00'), // fin del último taller (Merengue), hora de Guatemala
-  reserveUrl: 'https://wa.me/50252107432?text=' + encodeURIComponent('Hola, quiero reservar mi cupo para los talleres de baile de noviembre y diciembre.')
+  id: 'felices-fiestas-2026',
+  image: './assets/anuncios/felices-fiestas-2026.jpg',
+  until: new Date('2027-01-01T23:59:59-06:00'), // hasta el 1 de enero inclusive, hora de Guatemala
+  reserveUrl: null, // enlace de «Reservar mi cupo» (WhatsApp); null = saludo sin reserva, solo se cierra
+  closeLabel: 'Entrar a la app'
 };
 let promoCheckedThisLoad = false;
 
@@ -2404,7 +2439,10 @@ function showPromoIfDue() {
   if (!layer) return;
   layer.querySelector('#promoImage').src = PROMO.image;
   const reserve = layer.querySelector('#promoReserve');
-  reserve.href = PROMO.reserveUrl;
+  reserve.classList.toggle('is-hidden', !PROMO.reserveUrl);
+  if (PROMO.reserveUrl) reserve.href = PROMO.reserveUrl;
+  else reserve.removeAttribute('href');
+  layer.querySelector('#promoDismiss').textContent = PROMO.closeLabel || 'Ahora no';
   const previousFocus = document.activeElement;
   const close = (action = 'cerrar') => {
     track('promo_click', { promo_id: PROMO.id, action });
@@ -3011,6 +3049,7 @@ function renderStudentHome() {
     </header>
     ${birthdayPromptCard()}
     ${feedbackReplyNotice()}
+    ${surveyCard()}
     ${analyticsNoticeCard()}
     ${isSupabaseConnected && !studentPreviewId && authenticatedProfile && authenticatedProfile.birth_date && !authenticatedProfile.email ? `
     <section class="section">
@@ -3757,11 +3796,11 @@ function renderStudentCard() {
   const student = currentStudent();
   if (!student) {
     return `
-    <header class="page-heading"><div><p class="eyebrow">Identificación digital</p><h1>Tu carnet.<br/>Siempre listo.</h1></div></header>
+    <header class="page-heading"><div><p class="eyebrow">Identificación digital</p><h1>Tu carné.<br/>Siempre listo.</h1></div></header>
     <div class="empty-state"><strong>${isSupabaseConnected ? 'Sin carné vinculado' : 'Sin alumno en la demo'}</strong>${isSupabaseConnected ? 'Tu usuario conectado no tiene un carné o ficha de estudiante asociada en el sistema.' : 'Reinicia la demostración para recuperar el padrón inicial.'}</div>`;
   }
   return `
-    <header class="page-heading"><div><p class="eyebrow">Identificación digital</p><h1>Tu carnet.<br/>Siempre listo.</h1><p>Tu número de carné es permanente y no caduca. Presenta tu credencial en recepción al llegar a clase.</p></div></header>
+    <header class="page-heading"><div><p class="eyebrow">Identificación digital</p><h1>Tu carné.<br/>Siempre listo.</h1><p>Tu número de carné es permanente y no caduca. Presenta tu credencial en recepción al llegar a clase.</p></div></header>
     <div class="member-card-wrap">
       ${memberCardMarkup(student)}
       <aside class="surface-card member-info-card">
@@ -4157,7 +4196,7 @@ function renderTeacherAttendance() {
         ${DEMO_MODE ? `
           <hr style="margin:24px 0;border:none;border-top:1px solid rgba(255,255,255,0.08)" />
           <p class="eyebrow">Lectura QR de alumno</p>
-          <p class="payment-meta">Simula la lectura del carnet ${student ? `de ${escapeHtml(student.name)}` : ''}.</p>
+          <p class="payment-meta">Simula la lectura del carné ${student ? `de ${escapeHtml(student.name)}` : ''}.</p>
           <div class="qr-code" style="max-width:220px;margin-top:16px">${student ? qrMarkup(student.id) : '<p class="payment-meta">Sin carné</p>'}</div>
           <button class="button button--light" style="width:100%;margin-top:16px" type="button" data-open-scan ${student ? '' : 'disabled'}>Simular escaneo</button>
         ` : ''}
@@ -7473,6 +7512,7 @@ const renderers = {
   'admin:conciliar': renderAdminReconcile,
   'admin:datos': renderAdminAcademyData,
   'admin:comentarios': renderAdminFeedback,
+  'admin:encuesta': renderAdminSurvey,
   'admin:analitica': renderAdminAnalytics,
   'admin:asistencia': () => (CLASS_LIST_ENABLED ? renderAdminAttendance() : attendanceComingSoon()),
   'admin:lista': () => (CLASS_LIST_ENABLED ? renderTeacherAttendance() : attendanceComingSoon()),
@@ -7678,7 +7718,7 @@ function scanClasses() {
 
 function openScanModal() {
   if (!ATTENDANCE_ENABLED) {
-    showToast('Asistencia · Próximamente', 'Muy pronto podrás registrar tu asistencia con el carnet QR.');
+    showToast('Asistencia · Próximamente', 'Muy pronto podrás registrar tu asistencia con el carné QR.');
     return;
   }
   TODAY = new Date();
@@ -7720,11 +7760,11 @@ function openScanModal() {
   const activeClass = findClass(activeClassId) || scheduledClasses()[0];
   const sessionDate = activeClass?.date ? dayKey(activeClass.date) : dayKey(TODAY);
   openModal({
-    title: 'Escanear carnet',
+    title: 'Escanear carné',
     eyebrow: 'Asistencia QR · Simulación',
     body: `
       <div class="scan-stage"><span class="scan-line"></span><p class="scan-copy">Alinea el código dentro del recuadro</p></div>
-      <p class="modal-note">${isSupabaseConnected ? 'Modo conectado' : 'Demo local'}: no se activa la cámara. El botón simula la lectura del carnet ${escapeHtml(student.id)}.</p>
+      <p class="modal-note">${isSupabaseConnected ? 'Modo conectado' : 'Demo local'}: no se activa la cámara. El botón simula la lectura del carné ${escapeHtml(student.id)}.</p>
       ${classes.length ? `<label class="field"><span>Clase · ${escapeHtml(student.name)}</span><select id="scanClass">${classes.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === activeClassId ? 'selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.time)} (${escapeHtml(item.day)})</option>`).join('')}</select></label>
       <div class="form-actions"><button class="button button--red" type="button" id="simulateScan" data-session-date="${escapeHtml(sessionDate)}">Simular lectura</button></div>`
         : `<p class="modal-note">${escapeHtml(student.name.split(' ')[0])} no tiene una clase asignada en esta sesión. No se registrará ninguna asistencia.</p>`}
@@ -9339,9 +9379,11 @@ function handleModalSubmit(event) {
   if (event.target.id === 'cancelPassForm') handleCancelPassSubmit(event);
   if (event.target.id === 'feedbackForm') handleFeedbackSubmit(event);
   if (event.target.id === 'feedbackReplyForm') handleFeedbackReplySubmit(event);
+  if (event.target.id === 'surveyForm') handleSurveySubmit(event);
 }
 
 function handleModalInput(event) {
+  if (event.target.closest('#surveyForm')) return handleSurveyInput(event.target);
   if (event.target.id === 'deleteConfirmInput') {
     const submitBtn = elements.modalLayer.querySelector('#deleteConfirmSubmitBtn');
     if (submitBtn) {
@@ -10205,6 +10247,8 @@ function handleContentClick(event) {
 
   if (find('[data-open-my-classes]')) return openMyClassesModal();
   if (find('[data-open-my-data]')) return openProfile();
+  if (find('[data-open-survey]')) return openSurveyModal();
+  if (find('[data-survey-later]')) return postponeSurvey();
   if (find('[data-open-feedback]')) return openFeedbackModal();
   if (find('[data-open-my-feedback]')) return openMyFeedbackModal();
   const feedbackStatusBtn = find('[data-feedback-status]');
@@ -11091,6 +11135,10 @@ async function loadRemoteData() {
     FEEDBACK_ENABLED = Array.isArray(mine);
     myFeedback = mine || [];
   }
+
+  // 8. Encuesta: solo alumnos, si la base tiene una abierta que no han contestado (migración 020).
+  const survey = activeRole === 'student' ? await fetchMySurvey() : null;
+  surveyOpen = Boolean(survey && survey.survey_id === SURVEY.id && !survey.answered);
 }
 
 // Completa una canción de la base con lo que pinta la tarjeta: clase, maestro y etiqueta.
@@ -12722,3 +12770,268 @@ async function handleFeedbackClearReply(button) {
 }
 
 initSessionAndBoot();
+
+// ==============================================================================
+// ENCUESTA DE ALUMNOS (migración 020)
+// Anónima: nunca registrar eventos en analítica (017) ni escribir respuestas en console.log.
+// ==============================================================================
+function surveyLaterKey() {
+  return `inmotion_survey_later_${SURVEY.id}_${authenticatedUser?.id || 'demo'}`;
+}
+
+function surveyPostponed() {
+  try {
+    return Number(localStorage.getItem(surveyLaterKey())) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function postponeSurvey() {
+  try {
+    localStorage.setItem(surveyLaterKey(), String(Date.now() + SURVEY_LATER_DAYS * 86400000));
+  } catch {}
+  surveyOpen = false;
+  renderAndFocus();
+  showToast('Sin problema', `Te lo recordamos en ${SURVEY_LATER_DAYS} días.`);
+}
+
+function surveyCard() {
+  if (!surveyOpen || activeRole !== 'student' || studentPreviewId || surveyPostponed()) return '';
+  return `
+    <section class="section">
+      <article class="surface-card survey-card">
+        <p class="eyebrow">Encuesta · 1 minuto</p>
+        <h2>${escapeHtml(SURVEY.title)}</h2>
+        <p class="payment-meta">Cuéntanos qué quieres bailar, a qué hora y qué mejorarías. Es anónima.</p>
+        <div class="feedback-card-actions">
+          <button class="button button--red button--small" type="button" data-open-survey>Contestar</button>
+          <button class="text-button" type="button" data-survey-later>Ahora no</button>
+        </div>
+      </article>
+    </section>`;
+}
+
+function surveyQuestionVisible(question) {
+  if (!question.showIf) return true;
+  const [parent, option] = question.showIf;
+  return (surveyDraft[parent] || []).includes(option);
+}
+
+function surveyFieldMarkup(question) {
+  const value = surveyDraft[question.id];
+  const name = `survey_${question.id}`;
+  if (question.type === 'text') {
+    const attrs = `class="input" name="${name}" maxlength="${question.max}" aria-label="${escapeHtml(question.label)}"`;
+    return question.long
+      ? `<textarea ${attrs} rows="3" placeholder="Opcional">${escapeHtml(value || '')}</textarea>`
+      : `<input type="text" ${attrs} value="${escapeHtml(value || '')}" />`;
+  }
+  const scale = question.type === 'scale';
+  const options = scale
+    ? Array.from({ length: question.max + 1 }, (_, n) => [String(n), String(n)])
+    : question.options;
+  const chosen = scale ? [String(value ?? '')] : (value || []);
+  const inputType = scale || question.max === 1 ? 'radio' : 'checkbox';
+  return `
+    <div class="feedback-topics ${scale ? 'survey-scale' : ''}">
+      ${options.map(([key, label]) => `
+        <label class="feedback-topic-chip">
+          <input type="${inputType}" name="${name}" value="${escapeHtml(key)}" ${chosen.includes(key) ? 'checked' : ''} />
+          <span>${escapeHtml(label)}</span>
+        </label>`).join('')}
+    </div>`;
+}
+
+function openSurveyModal() {
+  let number = 0;
+  openModal({
+    title: SURVEY.title,
+    eyebrow: 'Encuesta anónima',
+    body: `
+      <form id="surveyForm" class="modal-form survey-form" novalidate>
+        <p class="payment-meta">Puedes saltarte lo que no quieras contestar. La academia ve los resultados de todos juntos, sin tu nombre. Se contesta una sola vez.</p>
+        ${SURVEY.questions.map((question) => {
+          if (!question.sub) number += 1;
+          return `
+            <fieldset class="survey-question ${question.sub ? 'is-sub' : ''}" data-survey-question="${question.id}" ${surveyQuestionVisible(question) ? '' : 'hidden'}>
+              <legend>${question.sub ? '' : `${number}. `}${escapeHtml(question.label)}</legend>
+              ${question.help ? `<p class="payment-meta">${escapeHtml(question.help)}</p>` : ''}
+              ${surveyFieldMarkup(question)}
+            </fieldset>`;
+        }).join('')}
+        <p class="payment-meta">En los textos, no escribas tu nombre si quieres seguir en anónimo. Si necesitas que te respondan, usa «¿Cómo vamos?» en tu Inicio.</p>
+        <p class="survey-message" id="surveyMessage" role="status"></p>
+        <div class="form-actions">
+          <button class="button button--light" type="button" data-close-modal>Seguir después</button>
+          <button class="button button--red" type="submit">Enviar respuestas</button>
+        </div>
+      </form>`
+  });
+}
+
+// Guarda cada cambio en memoria: si se cierra el diálogo sin enviar, no se pierde lo marcado.
+function handleSurveyInput(input) {
+  const question = SURVEY.questions.find((entry) => `survey_${entry.id}` === input.name);
+  if (!question) return;
+  const form = input.closest('#surveyForm');
+  const message = form.querySelector('#surveyMessage');
+  message.textContent = '';
+  if (question.type === 'text') {
+    surveyDraft[question.id] = input.value;
+    return;
+  }
+  if (question.type === 'scale') {
+    surveyDraft[question.id] = Number(input.value);
+    return;
+  }
+  const checked = [...form.querySelectorAll(`input[name="${input.name}"]:checked`)].map((item) => item.value);
+  if (checked.length > question.max) {
+    input.checked = false;
+    showToast(`Máximo ${question.max}`, 'Quita una opción para elegir otra.');
+    return;
+  }
+  surveyDraft[question.id] = checked;
+  SURVEY.questions.filter((entry) => entry.showIf?.[0] === question.id).forEach((entry) => {
+    form.querySelector(`[data-survey-question="${entry.id}"]`).hidden = !surveyQuestionVisible(entry);
+  });
+}
+
+function surveyAnswers() {
+  const answers = {};
+  SURVEY.questions.filter(surveyQuestionVisible).forEach(({ id, type }) => {
+    const value = type === 'text' ? String(surveyDraft[id] || '').trim() : surveyDraft[id];
+    if (type === 'scale' ? Number.isInteger(value) : value?.length) answers[id] = value;
+  });
+  return answers;
+}
+
+async function handleSurveySubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const message = form.querySelector('#surveyMessage');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const answers = surveyAnswers();
+  if (!Object.keys(answers).length) {
+    message.textContent = 'Contesta al menos una pregunta.';
+    return;
+  }
+  if (!isSupabaseConnected) {
+    closeModal();
+    showToast('Demostración', 'En la demostración la encuesta no se envía.');
+    return;
+  }
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Enviando…';
+  try {
+    const result = await submitSurvey(SURVEY.id, answers);
+    surveyOpen = false;
+    surveyDraft = {};
+    closeModal();
+    renderAndFocus();
+    showToast('¡Gracias!', result?.duplicate ? 'Ya teníamos tus respuestas.' : 'Tus respuestas nos ayudan a planear el 2027.');
+  } catch (err) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Enviar respuestas';
+    message.textContent = friendlyError(err, 'No se pudo enviar. Revisa tu conexión e intenta de nuevo.');
+  }
+}
+
+// Resultados ficticios para `?demo`.
+const SURVEY_DEMO_RESULTS = {
+  opens_at: '2027-01-04T00:00:00-06:00', closes_at: '2027-01-19T00:00:00-06:00',
+  total: 24, min: 5, ready: true, students: 60,
+  answered: { baile: 24, dias: 22, horario: 22, ritmo: 23, actividades: 20, app: 18, recomienda: 21 },
+  counts: {
+    baile: { salsa: 11, bachata: 15, bachata_sensual: 13, salsa_cubana: 6, pachanga: 4, merengue: 3, lady_style: 7, urbano: 2, kpop: 1, otro: 2 },
+    dias: { lunes: 12, martes: 14, miercoles: 13, jueves: 15, viernes: 5, sabado: 9, domingo: 2 },
+    horario: { manana: 2, mediodia: 1, tarde: 4, noche: 17, noche_tarde: 12 },
+    ritmo: { lento: 3, bien: 17, rapido: 3 },
+    actividades: { talleres: 14, sociales: 16, presentaciones: 6, privadas: 5, salidas: 11 },
+    app: { videos: 9, horarios: 5, pagos: 3, musica: 4, avisos: 7, otra: 1, nada: 4 }
+  },
+  recommend: { avg: 8.7, promoters: 13, passives: 6, detractors: 2 },
+  texts: { baile_otro: ['Kizomba', 'Zouk'], cambio: ['Más sociales los viernes.', 'Que los videos salgan el mismo día de la clase.'] }
+};
+
+function renderAdminSurvey() {
+  if (isSupabaseConnected) queueMicrotask(loadSurveyResults);
+  return `
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Administración</p>
+        <h1>Encuesta</h1>
+        <p>${escapeHtml(SURVEY.title)}. Resultados de todos juntos, sin nombres.</p>
+      </div>
+    </header>
+    <div id="surveyResults">${isSupabaseConnected ? '<div class="empty-state">Cargando…</div>' : surveyResultsMarkup(SURVEY_DEMO_RESULTS)}</div>`;
+}
+
+async function loadSurveyResults() {
+  let html;
+  try {
+    html = surveyResultsMarkup(await fetchSurveyResults(SURVEY.id));
+  } catch (err) {
+    html = `<div class="empty-state"><strong>No se pudo cargar</strong>${escapeHtml(friendlyError(err, 'No se pudieron cargar los resultados.'))}</div>`;
+  }
+  // Si mientras cargaba se cambió de pantalla, el contenedor ya no existe.
+  const body = document.querySelector('#surveyResults');
+  if (body) body.innerHTML = html;
+}
+
+function surveyPeriodText(data) {
+  const day = (date) => new Intl.DateTimeFormat('es-GT', { day: 'numeric', month: 'long', timeZone: 'America/Guatemala' }).format(date);
+  const opens = new Date(data.opens_at);
+  const lastMoment = new Date(new Date(data.closes_at).getTime() - 1000);
+  const now = new Date();
+  if (now < opens) return `Abre el ${day(opens)}`;
+  return now <= lastMoment ? `Abierta hasta el ${day(lastMoment)}` : `Cerró el ${day(lastMoment)}`;
+}
+
+function surveyResultsMarkup(data) {
+  const total = Number(data?.total) || 0;
+  const students = Number(data?.students) || 0;
+  const recommend = data.recommend || {};
+  const scored = (recommend.promoters || 0) + (recommend.passives || 0) + (recommend.detractors || 0);
+  const summary = `
+    <div class="feedback-summary-grid">
+      <article class="surface-card feedback-summary-card"><span>Respuestas</span><strong>${escapeHtml(total)}</strong><small>de ${escapeHtml(students)} alumnos con cuenta</small></article>
+      <article class="surface-card feedback-summary-card"><span>Nos recomendarían</span><strong>${scored ? `${escapeHtml(Number(recommend.avg).toFixed(1))} de 10` : '—'}</strong><small>promedio</small></article>
+      <article class="surface-card feedback-summary-card"><span>Fechas</span><strong>${escapeHtml(surveyPeriodText(data))}</strong></article>
+    </div>`;
+  if (!data.ready) {
+    return `${summary}<div class="empty-state"><strong>Todavía hay pocas respuestas</strong>Los resultados aparecen desde ${escapeHtml(data.min)} respuestas, para que no se pueda adivinar quién contestó qué.</div>`;
+  }
+  const bars = (rows, base) => `
+    <ul class="survey-bars">
+      ${rows.map(([label, count]) => {
+        const percent = base ? Math.round((count / base) * 100) : 0;
+        return `<li><span>${escapeHtml(label)}</span><span class="survey-bar-value">${percent}% <small>(${escapeHtml(count)})</small></span><span class="survey-bar" aria-hidden="true"><i style="width:${percent}%"></i></span></li>`;
+      }).join('')}
+    </ul>`;
+  const blocks = SURVEY.questions.map((question) => {
+    let content;
+    let base = Number(data.answered?.[question.id]) || 0;
+    if (question.type === 'choice') {
+      const counts = data.counts?.[question.id] || {};
+      const rows = question.options.map(([key, label]) => [label, Number(counts[key]) || 0]);
+      // Días, horas y ritmo tienen su propio orden; lo demás va de más a menos votado.
+      if (!['dias', 'horario', 'ritmo'].includes(question.id)) rows.sort((a, b) => b[1] - a[1]);
+      content = bars(rows, base);
+    } else if (question.type === 'scale') {
+      content = bars([['9 y 10: nos recomiendan', recommend.promoters || 0], ['7 y 8: contentos', recommend.passives || 0], ['0 a 6: hay que escucharlos', recommend.detractors || 0]], scored);
+    } else {
+      const items = data.texts?.[question.id] || [];
+      if (!items.length) return '';
+      base = items.length;
+      content = `<ul class="survey-texts">${items.map((text) => `<li>${escapeHtml(text)}</li>`).join('')}</ul>`;
+    }
+    return `
+      <article class="surface-card survey-result">
+        <h2>${escapeHtml(question.id === 'horario' ? '¿A qué hora les queda mejor?' : question.label)}</h2>
+        <p class="payment-meta">${base === 1 ? '1 persona contestó' : `${escapeHtml(base)} personas contestaron`}${question.type === 'choice' && question.max > 1 ? ' · podían elegir varias' : ''}</p>
+        ${content}
+      </article>`;
+  }).join('');
+  return `${summary}<div class="survey-results">${blocks}</div>`;
+}

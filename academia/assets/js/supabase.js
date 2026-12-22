@@ -1432,3 +1432,34 @@ export async function fetchFeedbackInbox({ status = null, topic = null, limit = 
 export async function updateFeedback({ id, status = null, reply = null }) {
   return db.rpc('feedback_update', { p_id: id, p_status: status, p_reply: reply });
 }
+
+// ---------------------------------------------------------------------------
+// Encuesta de alumnos (migración 020)
+// ---------------------------------------------------------------------------
+
+/** La encuesta abierta: { survey_id, answered }. null si no hay o falta la migración 020. */
+export async function fetchMySurvey() {
+  try {
+    const res = await db.rpc('my_survey', {});
+    const row = Array.isArray(res) ? res[0] : res;
+    return row?.survey_id ? row : null;
+  } catch (err) {
+    console.warn('[In Motion] Encuesta no disponible (¿falta la migración 020?):', err.message);
+    return null;
+  }
+}
+
+/** Manda las respuestas. La base guarda aparte quién contestó y qué se contestó. */
+export async function submitSurvey(surveyId, answers) {
+  return db.rpc('submit_survey', { p_survey_id: surveyId, p_answers: answers });
+}
+
+/** Solo administración: totales de la encuesta. */
+export async function fetchSurveyResults(surveyId) {
+  try {
+    return await db.rpc('survey_results', { p_survey_id: surveyId });
+  } catch (err) {
+    if (isFeedbackMissing(err)) throw userError('Falta ejecutar la migración 020 en Supabase.');
+    throw err;
+  }
+}

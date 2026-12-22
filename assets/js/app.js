@@ -33,7 +33,8 @@ const elements = {
   badgeCountRecent: document.querySelector('#badgeCountRecent')
 };
 
-// Videos oficiales alojados en Supabase Storage (Salsa, Principiante niveles 0 a 4)
+// Videos oficiales en assets/practica/, servidos por Vercel (no por Supabase, para no gastar
+// su cuota). Van en caché un año (vercel.json): si un video cambia, cambia su nombre.
 export const PRACTICE_PRESET_RECORDS = [
   {
     id: 'salsa-parejas-lvl3',
@@ -42,7 +43,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 3',
     date: '2026-10-07',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_lvl3.mp4',
+    video_url: './assets/practica/Salsa_parejas_lvl3.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl3.webp',
     tags: ['salsa', 'parejas', 'principiante', 'nivel-3', 'figura', 'giro', 'tiempo-1'],
     notes: 'Combinación en pareja de nivel 3. Usa Modo Espejo para guiar la postura y el brazo del lead/follow.'
@@ -54,7 +55,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 4',
     date: '2026-10-07',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_lvl4.mp4',
+    video_url: './assets/practica/Salsa_parejas_lvl4.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl4.webp',
     tags: ['salsa', 'parejas', 'principiante', 'nivel-4', 'cruce', 'desplazamiento'],
     notes: 'Combinación de nivel 4 con cambio de mano y contratiempo. Prueba el bucle A-B para pulir el 8-count.'
@@ -66,7 +67,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 3',
     date: '2026-10-07',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_shine_lvl3.mp4',
+    video_url: './assets/practica/Salsa_shine_lvl3.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl3.webp',
     tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-3', 'pasos-libres', 'coordinacion'],
     notes: 'Secuencia de pasos libres. Desglosa la pisada a 0.75x y acelera a 1.25x cuando lo tengas dominado.'
@@ -78,7 +79,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 4',
     date: '2026-10-07',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/salsa_shine_lvl4.mp4',
+    video_url: './assets/practica/salsa_shine_lvl4.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl4.webp',
     tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-4', 'sincopa', 'velocidad', 'estilo'],
     notes: 'Footwork sincopado con velocidad. Usa el modo espejo para coordinar pie izquierdo/derecho.'
@@ -90,7 +91,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 0',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_enchufe.mp4',
+    video_url: './assets/practica/Salsa_enchufe.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl0.webp',
     tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-0', 'pasos-libres'],
     notes: 'Secuencia de pasos libres (shines) para principiantes nivel 0. Usa el Modo Espejo para coordinar pie izquierdo/derecho y practicar la pisada.'
@@ -102,7 +103,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 0',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_lvl0.mp4',
+    video_url: './assets/practica/Salsa_parejas_lvl0.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl0.webp',
     tags: ['salsa', 'parejas', 'principiante', 'nivel-0', 'basico', 'al-lado', 'tiempo-1'],
     notes: 'Paso básico en pareja (al lado) para principiantes nivel 0. Usa el Modo Espejo para guiar la postura y el marco de brazos del lead/follow.'
@@ -114,7 +115,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 1',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_shine_principiantes_1.mp4',
+    video_url: './assets/practica/Salsa_shine_principiantes_1.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-shine-principiantes-1.webp',
     tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-1', 'pasos-libres'],
     notes: 'Secuencia de pasos libres (shines) para principiantes nivel 1. Usa el Modo Espejo para coordinar la pisada y el conteo de tiempos.'
@@ -126,7 +127,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 1',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_principiantes_1.mp4',
+    video_url: './assets/practica/Salsa_parejas_principiantes_1.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-principiantes-1.webp',
     tags: ['salsa', 'parejas', 'principiante', 'nivel-1', 'figura', 'giro'],
     notes: 'Combinación en pareja para principiantes nivel 1. Usa el Modo Espejo para guiar la postura y el brazo del lead/follow.'
@@ -138,7 +139,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 2',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_principiantes_2.mp4',
+    video_url: './assets/practica/Salsa_parejas_principiantes_2.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-principiantes-2.webp',
     tags: ['salsa', 'parejas', 'principiante', 'nivel-2', 'figura', 'giro'],
     notes: 'Combinación en pareja para principiantes nivel 2. Usa el Modo Espejo para guiar la postura y el brazo del lead/follow.'
@@ -150,7 +151,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Principiante · Nivel 2',
     date: '2026-10-13',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_shine_principiantes_2.mp4',
+    video_url: './assets/practica/Salsa_shine_principiantes_2.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-shine-principiantes-2.webp',
     tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-2', 'pasos-libres'],
     notes: 'Secuencia de pasos libres (shines) para principiantes nivel 2. Usa el Modo Espejo para coordinar la pisada y el conteo de tiempos.'
@@ -162,7 +163,7 @@ export const PRACTICE_PRESET_RECORDS = [
     style: 'Salsa',
     level: 'Intermedio · Nivel 1',
     date: '2026-11-24',
-    video_url: 'https://qwjlixqtbcchyiwynfmv.supabase.co/storage/v1/object/public/dance-videos/Salsa_parejas_intermedios_1.mp4',
+    video_url: './assets/practica/Salsa_parejas_intermedios_1.mp4',
     thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-intermedios-1.webp',
     tags: ['salsa', 'parejas', 'intermedio', 'intermedios', 'nivel-1', 'figura', 'giro'],
     notes: 'Combinaciones en pareja de Intermedios 1. Repite cada paso con la lista de pasos y usa el bucle A-B para pulir la vuelta.'
@@ -475,12 +476,13 @@ async function loadVideos() {
 
   try {
     // Usar exclusivamente los videos de salsa de PRACTICE_PRESET_RECORDS
-    state.records = [...PRACTICE_PRESET_RECORDS];
+    // Mediodía local: así la fecha no se corre un día y sirven el filtro y el orden por fecha.
+    state.records = PRACTICE_PRESET_RECORDS.map((record) => ({ ...record, parsedDate: new Date(`${record.date}T12:00:00`) }));
     state.missingColumns = [];
     adminPanel.syncRecords(state.records);
 
-    populateSelect(elements.styleFilter, getUniqueFieldValues(state.records, 'style'), 'Todos los estilos');
-    populateSelect(elements.levelFilter, getUniqueFieldValues(state.records, 'level'), 'Todos los niveles');
+    populateSelect(elements.styleFilter, getUniqueFieldValues(state.records, 'style'), 'Todos');
+    populateSelect(elements.levelFilter, getUniqueFieldValues(state.records, 'level'), 'Todos');
 
     renderCatalog();
     if (!appOpenTracked) {

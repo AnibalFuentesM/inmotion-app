@@ -5119,3 +5119,56 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
     padding-top: 8px;
   }
 }
+
+/* Encuesta de alumnos (migración 020). Reusa los chips y tarjetas de Comentarios. */
+.survey-card { margin-bottom: 16px; border-color: var(--red); }
+.survey-card h2 { margin: 4px 0 8px; font-size: 1.15rem; }
+.survey-form { display: grid; gap: 24px; }
+.survey-question { min-width: 0; margin: 0; padding: 0; border: 0; }
+.survey-question[hidden] { display: none; }
+.survey-question.is-sub { margin-top: -6px; }
+.survey-question legend { padding: 0; font-weight: 700; line-height: 1.35; }
+.survey-question .payment-meta { margin: 4px 0 0; }
+.survey-question .input { width: 100%; min-height: 48px; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: #faf9f6; color: var(--ink); font: inherit; font-size: 16px; }
+.survey-question .input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.survey-question .feedback-topics { margin-top: 10px; }
+.survey-question .feedback-topic-chip span { min-height: 40px; }
+.survey-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 6px; }
+.survey-scale .feedback-topic-chip span { width: 100%; padding: 8px 0; justify-content: center; }
+.survey-message { margin: 0; color: var(--red); font-size: .9rem; }
+.survey-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
+.survey-result h2 { margin: 0 0 4px; font-size: 1.05rem; }
+.survey-bars, .survey-texts { display: grid; gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.survey-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: .9rem; }
+.survey-bar-value { font-weight: 700; }
+.survey-bar-value small { color: var(--muted); font-weight: 500; }
+.survey-bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: rgba(127, 127, 127, .15); overflow: hidden; }
+.survey-bar i { display: block; height: 100%; border-radius: 4px; background: var(--red); }
+.survey-texts li { padding: 10px 12px; border-radius: 10px; background: rgba(127, 127, 127, .08); overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .survey-scale { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* Revisión de interfaz en celular (22/12/2026) */
+.tag, .status-pill { flex-shrink: 0; font-size: .7rem; white-space: nowrap; }
+.text-button { display: inline-flex; align-items: center; min-height: 40px; }
+.table-action { min-height: 40px; }
+summary.button { flex-shrink: 0; white-space: nowrap; }
+.section-head > .text-button { flex-shrink: 0; }
+@media (max-width: 768px) {
+  /* La acción principal va en su propia fila; las demás se reparten la siguiente. */
+  .page-heading .heading-actions,
+  .page-heading .form-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    width: 100%;
+    margin-top: 18px;
+  }
+  .page-heading .heading-actions .button,
+  .page-heading .form-actions .button { width: 100%; margin-top: 0; justify-content: center; text-align: center; }
+  .page-heading .heading-actions .button--red { grid-column: 1 / -1; order: -1; }
+  .journey-actions { grid-template-columns: 1fr; margin-top: 16px; }
+  .calendar-pill-day { font-size: .66rem; letter-spacing: 0; }
+  .member-validity-badge, .member-card-label, .member-id-label, .member-qr-note { font-size: .68rem; }
+}
