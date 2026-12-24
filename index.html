@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es" class="dark">
+<html lang="es">
 
 <head>
   <meta charset="UTF-8" />
@@ -20,16 +20,16 @@
       } catch (e) {}
     })();
   </script>
-  <style>html:not([data-staff]) #staffToolsSection { display: none; }</style>
+  <style>html:not([data-staff]) [data-staff-only] { display: none !important; }</style>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#0a0a0a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="InMotion" />
   <meta name="application-name" content="InMotion" />
-  <title>InMotion | Catálogo de Videos</title>
+  <title>Videos para practicar | In Motion</title>
   <meta name="description"
-    content="Busca y explora videos de recapitulación de clases de salsa desde el catálogo de Google Sheets." />
+    content="Videos de los pasos de cada nivel para practicar en casa con In Motion Dance Academy." />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
@@ -48,335 +48,168 @@
       swap('link[rel="icon"]', './assets/icons/navidad/icon-192.png');
     })();
   </script>
-  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap"
-    rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
-    rel="stylesheet" />
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            primary: '#ed2630',
-            'bg-dark': '#0a0a0a',
-            'bg-card': '#111111',
-            'bg-card-hover': '#1a1a1a',
-            brand: {
-              50: '#fef2f2',
-              100: '#fee2e2',
-              500: '#ed2630',
-              600: '#dc2626',
-              700: '#b91c1c'
-            }
-          },
-          fontFamily: {
-            display: ['Plus Jakarta Sans', 'sans-serif']
-          },
-          boxShadow: {
-            card: '0 10px 30px rgba(0, 0, 0, 0.3)',
-            'card-hover': '0 20px 40px rgba(237, 38, 48, 0.15)',
-            modal: '0 40px 90px rgba(0, 0, 0, 0.6)',
-            glow: '0 0 15px rgba(237, 38, 48, 0.3)',
-            'glow-lg': '0 0 25px rgba(237, 38, 48, 0.5)'
-          }
-        }
-      }
-    };
-  </script>
-  <link rel="stylesheet" href="./assets/css/app.css?v=20261022-loop" />
-  <link rel="stylesheet" href="./assets/css/dance-player.css?v=20261119-pasos2" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="preload" href="./assets/fonts/iconos.woff2" as="font" type="font/woff2" crossorigin />
+  <!-- Todos los módulos a la vez: en cadena, cada uno esperaba al anterior. -->
+  <link rel="modulepreload" href="./assets/js/app.js" />
+  <link rel="modulepreload" href="./assets/js/analytics.js" />
+  <link rel="modulepreload" href="./assets/js/admin-panel.js" />
+  <link rel="modulepreload" href="./assets/js/config.js" />
+  <link rel="modulepreload" href="./assets/js/filters.js" />
+  <link rel="modulepreload" href="./assets/js/practice-videos.js" />
+  <link rel="modulepreload" href="./assets/js/storage.js" />
+  <link rel="modulepreload" href="./assets/js/ui-cards.js" />
+  <link rel="modulepreload" href="./assets/js/ui-modal.js" />
+  <link rel="modulepreload" href="./assets/js/dance-player.js" />
+  <link rel="modulepreload" href="./assets/js/video-model.js" />
+  <link rel="modulepreload" href="./assets/js/video-steps.js" />
+  <link rel="stylesheet" href="./assets/css/app.css?v=20261224" />
+  <link rel="stylesheet" href="./assets/css/dance-player.css?v=20261224" />
 </head>
 
-<body class="min-h-screen bg-bg-dark text-slate-100 font-display">
-  <div class="app-background" aria-hidden="true"></div>
-
-  <!-- Navigation Bar -->
-  <nav
-    class="fixed top-0 w-full z-50 px-6 py-3 flex items-center justify-between transition-all duration-300 bg-bg-dark/80 backdrop-blur-md border-b border-white/5">
-    <img src="./assets/inmotion-logo.svg" alt="inMOTION Dance Academy" class="h-10 w-auto"
-      style="mix-blend-mode: lighten;" />
-    <a href="./academia/"
-      class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:border-primary/50 hover:text-primary">
-      <span class="material-symbols-outlined text-base">arrow_back</span>
-      <span>Volver a la academia</span>
+<body>
+  <nav class="topbar">
+    <img src="./assets/inmotion-logo.svg" alt="In Motion Dance Academy" width="112" height="40" />
+    <a class="btn btn--ghost btn--small" href="./academia/">
+      <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      <span>Mi academia</span>
     </a>
   </nav>
 
-  <!-- Hero Section -->
-  <header class="relative h-[340px] sm:h-[70vh] sm:min-h-[480px] w-full overflow-hidden">
-    <!-- Background image -->
-    <div class="absolute inset-0 bg-cover bg-center bg-no-repeat"
-      style="background-image: url('./assets/hero-bg.png');"></div>
-    <!-- Multi-layer overlay: dark vignette + bottom fade to bg -->
-    <div class="absolute inset-0"
-      style="background: linear-gradient(to bottom, rgba(10,10,10,0.35) 0%, rgba(10,10,10,0.55) 50%, rgba(10,10,10,0.92) 85%, #0a0a0a 100%);">
-    </div>
-    <!-- Subtle red tint at top -->
-    <div class="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-transparent"></div>
-    <!-- Content centered -->
-    <div class="relative h-full flex flex-col items-center justify-center text-center px-6">
-      <span
-        class="hidden sm:inline-flex rounded-full border border-primary/40 bg-primary/10 backdrop-blur-sm px-4 py-1.5 text-xs font-bold uppercase tracking-[0.25em] text-primary mb-6">
-        Biblioteca de Recaps
-      </span>
-      <h1
-        class="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-white leading-none mb-4 drop-shadow-2xl">
-        Catálogo de <br /><span class="text-primary italic">Videos</span>
-      </h1>
-      <p class="max-w-xl text-slate-300 text-base sm:text-lg font-light tracking-wide drop-shadow-md">
-        Busca videos de recapitulación por movimiento, estilo, nivel, fecha y etiquetas.
-      </p>
+  <!-- El cartel: el video que toca practicar. Lo llena app.js (renderFeatured). -->
+  <header class="feature" id="featured">
+    <img class="feature-image" id="featuredImage" alt="" hidden />
+    <h1>Videos para practicar</h1>
+    <div class="feature-text">
+      <p class="feature-when" id="featuredWhen"></p>
+      <h2 class="feature-title" id="featuredTitle">Repasa los pasos de tu clase</h2>
+      <p class="feature-meta" id="featuredMeta"></p>
+      <div class="feature-actions">
+        <button class="btn btn--red" type="button" id="featuredPlay" hidden>
+          <span class="material-symbols-outlined is-filled" aria-hidden="true">play_arrow</span>
+          <span>Ver video</span>
+        </button>
+        <button class="btn btn--ghost" type="button" id="featuredUpload" data-staff-only>Subir un video</button>
+      </div>
     </div>
   </header>
 
-  <main class="relative -mt-6 mx-auto max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
-    <!-- View Tabs -->
-    <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div id="viewTabs" class="inline-flex rounded-xl bg-white/5 p-1 border border-white/10 backdrop-blur-md" role="tablist" aria-label="Vistas del catálogo">
-        <button id="tabViewAll" type="button" role="tab" aria-selected="true" data-view="all"
-          class="view-tab inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-bold text-white transition bg-primary shadow-glow">
-          <span class="material-symbols-outlined text-base">grid_view</span>
-          <span>Todos</span>
-          <span id="badgeCountAll" class="rounded-full bg-black/40 px-2 py-0.5 text-[11px] font-semibold">0</span>
-        </button>
-        <button id="tabViewSaved" type="button" role="tab" aria-selected="false" data-view="saved"
-          class="view-tab inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-300 transition hover:text-white">
-          <span class="material-symbols-outlined text-base">bookmark</span>
-          <span>Guardados</span>
-          <span id="badgeCountSaved" class="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold">0</span>
-        </button>
-        <button id="tabViewRecent" type="button" role="tab" aria-selected="false" data-view="recent"
-          class="view-tab inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-300 transition hover:text-white">
-          <span class="material-symbols-outlined text-base">history</span>
-          <span>Recientes</span>
-          <span id="badgeCountRecent" class="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold">0</span>
+  <main class="catalog">
+    <section class="tools" aria-label="Buscar y filtrar">
+      <div class="tools-row">
+        <label class="search">
+          <span class="material-symbols-outlined" aria-hidden="true">search</span>
+          <span class="sr-only">Buscar un paso o un video</span>
+          <input id="searchInput" type="search" placeholder="Busca un paso o video" autocomplete="off" />
+        </label>
+        <button class="btn btn--ghost btn--icon" type="button" id="filtersToggle" aria-expanded="false" aria-controls="filtersForm" aria-label="Más filtros">
+          <span class="material-symbols-outlined" aria-hidden="true">tune</span>
         </button>
       </div>
-
-      <p class="text-[11px] text-slate-500 italic">
-        * Guardados y recientes se conservan únicamente en este navegador.
-      </p>
-    </div>
-
-    <!-- Filters Section -->
-    <section class="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-md p-4 shadow-card sm:p-6"
-      aria-label="Filtros">
-      <form id="filtersForm" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
-        <label class="sm:col-span-2 lg:col-span-4">
-          <span class="mb-1.5 block text-xs font-bold uppercase tracking-[0.15em] text-slate-400">Buscar</span>
-          <input id="searchInput" type="search" placeholder="Nombre, paso, estilo…"
-            class="w-full rounded-xl border-white/10 bg-white/5 text-sm text-white placeholder-slate-500 shadow-sm focus:border-primary focus:ring-primary transition-all"
-            autocomplete="off" />
-        </label>
-
-        <label class="sm:col-span-1 lg:col-span-2">
-          <span class="mb-1.5 block text-xs font-bold uppercase tracking-[0.15em] text-slate-400">Fecha</span>
-          <select id="periodFilter"
-            class="w-full rounded-xl border-white/10 bg-white/5 text-sm text-white shadow-sm focus:border-primary focus:ring-primary transition-all">
+      <form id="filtersForm" class="filters" hidden>
+        <label><span>Fecha</span>
+          <select id="periodFilter">
             <option value="all">Cualquiera</option>
             <option value="7d">Últimos 7 días</option>
             <option value="30d">Últimos 30 días</option>
           </select>
         </label>
-
-        <label class="sm:col-span-1 lg:col-span-2">
-          <span class="mb-1.5 block text-xs font-bold uppercase tracking-[0.15em] text-slate-400">Estilo</span>
-          <select id="styleFilter"
-            class="w-full rounded-xl border-white/10 bg-white/5 text-sm text-white shadow-sm focus:border-primary focus:ring-primary transition-all">
-            <option value="all">Todos</option>
-          </select>
+        <label><span>Estilo</span>
+          <select id="styleFilter"><option value="all">Todos</option></select>
         </label>
-
-        <label class="sm:col-span-1 lg:col-span-2">
-          <span class="mb-1.5 block text-xs font-bold uppercase tracking-[0.15em] text-slate-400">Nivel</span>
-          <select id="levelFilter"
-            class="w-full rounded-xl border-white/10 bg-white/5 text-sm text-white shadow-sm focus:border-primary focus:ring-primary transition-all">
-            <option value="all">Todos</option>
-          </select>
-        </label>
-
-        <label class="sm:col-span-1 lg:col-span-2">
-          <span class="mb-1.5 block text-xs font-bold uppercase tracking-[0.15em] text-slate-400">Orden</span>
-          <select id="sortOrder"
-            class="w-full rounded-xl border-white/10 bg-white/5 text-sm text-white shadow-sm focus:border-primary focus:ring-primary transition-all">
+        <label><span>Orden</span>
+          <select id="sortOrder">
             <option value="recent">Recientes</option>
             <option value="oldest">Antiguos</option>
             <option value="alpha">Nombre (A-Z)</option>
           </select>
         </label>
       </form>
-
-      <!-- Active Filter Chips Bar -->
-      <div id="activeFiltersBar" class="mt-4 flex flex-wrap items-center gap-2 empty:hidden"></div>
-
-      <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-3">
-        <p id="resultsMeta" class="text-sm text-slate-400" aria-live="polite"></p>
-        <button id="clearFiltersBtn" type="button"
-          class="inline-flex items-center rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary hover:shadow-glow">
-          <span class="material-symbols-outlined text-base mr-1.5">filter_alt_off</span>
-          Limpiar filtros
-        </button>
+      <div class="tabs" id="viewTabs" role="group" aria-label="Qué videos ver">
+        <button id="tabViewAll" class="view-tab is-active" type="button" aria-pressed="true" data-view="all">Todos <b id="badgeCountAll">0</b></button>
+        <button id="tabViewSaved" class="view-tab" type="button" aria-pressed="false" data-view="saved">Guardados <b id="badgeCountSaved">0</b></button>
+        <button id="tabViewRecent" class="view-tab" type="button" aria-pressed="false" data-view="recent">Recientes <b id="badgeCountRecent">0</b></button>
       </div>
+      <div class="levels" id="levelChips" role="group" aria-label="Nivel"></div>
+      <div id="activeFiltersBar" class="active-filters hidden"></div>
     </section>
 
-    <!-- Staff Tools -->
-    <section class="mt-6" aria-label="Gestión del catálogo">
-      <details id="staffToolsSection"
-        class="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-md p-4 shadow-card sm:p-6">
-        <summary class="flex cursor-pointer list-none items-center justify-between gap-4">
-          <div>
-            <p class="text-xs font-bold uppercase tracking-[0.18em] text-primary">Panel interno</p>
-            <h2 class="mt-1 text-xl font-bold text-white">Gestión del Catálogo</h2>
-            <p class="mt-2 text-sm text-slate-400">
-              Sube videos nuevos y edita los datos del catálogo desde aquí.
-            </p>
-          </div>
-          <span class="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold text-slate-300">
-            Apps Script
-          </span>
-        </summary>
+    <section aria-label="Videos">
+      <p id="resultsMeta" class="results-meta sr-only" aria-live="polite"></p>
 
-        <div class="mt-4 space-y-4 border-t border-white/10 pt-4">
-          <div class="flex flex-wrap justify-end gap-3">
-            <button id="adminReloadEmbedBtn" type="button"
-              class="hidden rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary">
-              Recargar panel
-            </button>
-            <a id="adminOpenLink" href="#" target="_blank" rel="noreferrer noopener"
-              class="hidden rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary">
-              Abrir en otra pestaña
-            </a>
-          </div>
+      <div id="loadingState" class="state-line"><span class="spinner" aria-hidden="true"></span>Cargando videos…</div>
 
-          <div id="adminStatus" class="hidden rounded-xl border px-4 py-3 text-sm"></div>
-          <div id="adminConfigState"
-            class="hidden rounded-xl border border-amber-500/30 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
-          </div>
+      <div id="errorState" class="state-box hidden" role="alert">
+        <h2>No se pudieron cargar los videos</h2>
+        <p id="errorMessage"></p>
+        <button id="retryBtn" class="btn btn--red" type="button">Reintentar</button>
+      </div>
 
-          <div id="adminEmbedWrap" class="hidden">
-            <iframe id="adminEmbedFrame" title="Panel de staff de Apps Script"
-              class="h-[1050px] w-full rounded-2xl border border-white/10 bg-black/30"></iframe>
-          </div>
-        </div>
-      </details>
+      <div id="emptyState" class="state-box hidden">
+        <span class="material-symbols-outlined" aria-hidden="true">video_library</span>
+        <h2 id="emptyTitle">No se encontraron videos</h2>
+        <p id="emptyMessage"></p>
+        <button id="emptyClearBtn" class="btn btn--ghost" type="button">Quitar filtros</button>
+      </div>
+
+      <div id="cardsGrid"></div>
     </section>
-    <script>
-      // Desde la app, el maestro llega con #subir-video: se abre el panel de subida.
-      if (location.hash === '#subir-video' && document.documentElement.dataset.staff) {
-        var staffPanel = document.getElementById('staffToolsSection');
-        staffPanel.open = true;
-        setTimeout(function () { staffPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 300);
-      }
-    </script>
 
-    <!-- Content States -->
-    <section class="mt-8" aria-live="polite">
-      <div id="loadingState"
-        class="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 backdrop-blur p-5 text-slate-300 shadow-sm">
-        <div class="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-primary"></div>
-        <p class="text-sm font-medium">Cargando videos...</p>
+    <!-- Solo para el equipo: html[data-staff] lo pone el script del <head>. -->
+    <details id="staffToolsSection" class="staff" data-staff-only>
+      <summary>
+        <span><strong>Gestión del catálogo</strong><small>Sube videos nuevos y edita sus datos.</small></span>
+        <span class="staff-open" aria-hidden="true"></span>
+      </summary>
+      <div class="staff-actions">
+        <button id="adminReloadEmbedBtn" type="button" class="btn btn--ghost btn--small hidden">Recargar panel</button>
+        <a id="adminOpenLink" href="#" target="_blank" rel="noreferrer noopener" class="btn btn--ghost btn--small hidden">Abrir en otra pestaña</a>
       </div>
-
-      <div id="errorState"
-        class="hidden rounded-xl border border-red-500/30 bg-red-950/50 backdrop-blur p-5 text-red-300 shadow-sm"
-        role="alert">
-        <h2 class="text-sm font-bold">No se pudieron cargar los videos</h2>
-        <p id="errorMessage" class="mt-1 text-sm text-red-400"></p>
-        <div class="mt-4 flex flex-wrap gap-3">
-          <button id="retryBtn" type="button"
-            class="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-white transition hover:bg-primary/80 hover:shadow-glow">
-            Reintentar
-          </button>
-        </div>
+      <div id="adminStatus" class="hidden"></div>
+      <div id="adminConfigState" class="note note--warn hidden"></div>
+      <div id="adminEmbedWrap" class="hidden">
+        <iframe id="adminEmbedFrame" title="Panel para subir y editar videos"></iframe>
       </div>
-
-      <div id="emptyState"
-        class="hidden rounded-xl border border-white/10 bg-white/5 backdrop-blur p-8 text-center shadow-sm">
-        <span class="material-symbols-outlined text-5xl text-slate-600 mb-3">video_library</span>
-        <h2 id="emptyTitle" class="text-lg font-bold text-white">No se encontraron videos</h2>
-        <p id="emptyMessage" class="mt-2 text-sm text-slate-400"></p>
-        <button id="emptyClearBtn" type="button"
-          class="mt-5 inline-flex items-center rounded-lg border border-white/10 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary">
-          Limpiar filtros
-        </button>
-      </div>
-
-      <!-- Video Cards Grid -->
-      <div id="cardsGrid" class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
-        aria-label="Catálogo de videos"></div>
-    </section>
+    </details>
   </main>
 
-  <!-- Video Modal -->
-  <div id="videoModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 sm:p-6" role="dialog"
-    aria-modal="true" aria-labelledby="modalTitle">
-    <div data-modal-backdrop class="absolute inset-0 bg-black/85 backdrop-blur-sm"></div>
-    <div
-      class="modal-panel relative z-10 w-full max-w-4xl overflow-hidden rounded-2xl bg-bg-card border border-white/10 shadow-modal flex flex-col max-h-[90vh]">
-      <!-- Modal Header -->
-      <div class="flex items-center justify-between border-b border-white/10 px-5 py-3.5 bg-bg-card shrink-0">
-        <div class="flex items-center gap-2.5 pr-2 min-w-0">
-          <h2 id="modalTitle" class="text-base sm:text-lg font-bold text-white truncate">Detalles del video</h2>
-          <span id="modalPosition"
-            class="hidden shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-slate-300"></span>
+  <div id="videoModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div data-modal-backdrop class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div class="modal-heading">
+          <h2 id="modalTitle">Video</h2>
+          <p id="modalSubtitle"></p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button id="modalSaveBtn" type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white transition hover:border-primary/50 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary"
-            aria-label="Guardar video" title="Guardar video">
-            <span class="material-symbols-outlined text-xl">bookmark</span>
-          </button>
-          <button data-modal-close type="button" aria-label="Cerrar reproductor"
-            class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary">
-            <span class="material-symbols-outlined text-base">close</span>
-            <span class="hidden sm:inline">Cerrar</span>
-          </button>
-        </div>
+        <button id="modalSaveBtn" type="button" class="btn btn--ghost btn--icon" aria-label="Guardar video" title="Guardar video">
+          <span class="material-symbols-outlined">bookmark</span>
+        </button>
+        <button data-modal-close type="button" class="btn btn--ghost btn--icon" aria-label="Cerrar video">
+          <span class="material-symbols-outlined">close</span>
+        </button>
       </div>
-
-      <!-- Navigation Toolbar -->
-      <div id="modalNavToolbar"
-        class="flex items-center justify-between border-b border-white/10 bg-black/40 px-5 py-2 shrink-0">
-        <button id="modalPrevBtn" type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary disabled:opacity-30 disabled:pointer-events-none">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+      <div id="modalBody"></div>
+      <div id="modalNavToolbar" class="modal-nav">
+        <button id="modalPrevBtn" type="button" class="btn btn--ghost btn--small">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
           <span>Anterior</span>
         </button>
-        <span id="modalNavCounter" class="text-xs font-medium text-slate-400"></span>
-        <button id="modalNextBtn" type="button"
-          class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-primary/50 hover:text-primary disabled:opacity-30 disabled:pointer-events-none">
+        <span id="modalNavCounter"></span>
+        <button id="modalNextBtn" type="button" class="btn btn--ghost btn--small">
           <span>Siguiente</span>
-          <span class="material-symbols-outlined text-base">arrow_forward</span>
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
         </button>
       </div>
-
-      <!-- Modal Body -->
-      <div id="modalBody" class="max-h-[75vh] overflow-y-auto p-5 sm:p-6 flex-1"></div>
     </div>
   </div>
 
-  <!-- Footer -->
-  <footer class="bg-bg-dark py-12 px-6 md:px-12 border-t border-white/5">
-    <div class="flex flex-col items-center gap-6 max-w-7xl mx-auto">
-      <img src="./assets/inmotion-logo.svg" alt="inMOTION Dance Academy" class="h-24 w-auto drop-shadow-lg"
-        style="mix-blend-mode: lighten;" />
-      <div class="text-center">
-        <p class="text-slate-600 text-[11px] tracking-widest uppercase mb-2">© 2026 Todos los derechos reservados.</p>
-        <p class="text-slate-600 text-[11px] tracking-widest uppercase">Creado por <a
-            href="https://www.sagepoint-analytics.com/" target="_blank" rel="noreferrer noopener"
-            class="text-slate-400 font-semibold hover:text-primary transition-colors">Sagepoint Analytics</a></p>
-      </div>
-    </div>
+  <footer class="footer">
+    <p>In Motion Dance Academy · Creado por <a href="https://www.sagepoint-analytics.com/" target="_blank" rel="noreferrer noopener">Sagepoint Analytics</a></p>
   </footer>
 
-  <noscript>
-    <div
-      class="mx-auto mt-6 max-w-3xl rounded-xl border border-amber-500/30 bg-amber-950/50 p-4 text-sm text-amber-300">
-      Se requiere JavaScript para cargar y filtrar el catálogo de videos.
-    </div>
-  </noscript>
+  <noscript><p class="note note--warn">Se requiere JavaScript para ver los videos.</p></noscript>
 
   <script type="module" src="./assets/js/app.js"></script>
 </body>

@@ -8,6 +8,8 @@ import {
   refreshSession,
   getAuthenticatedProfile,
   clearLocalAuthCache,
+  peekStoredSession,
+  primeStoredSession,
   fetchRemoteClasses,
   fetchRemoteStudents,
   fetchRemoteAttendance,
@@ -27,6 +29,9 @@ import {
   createRemoteStaff,
   assignRemoteTeacher,
   resetStudentPassword,
+  resetPasswordForProfile,
+  fetchAccessOverview,
+  logAccessInvite,
   fetchRemoteExtraPayments,
   registerExtraPayment,
   openMonthMemberships,
@@ -70,6 +75,8 @@ let activeSessionKey = null;
 // Clase de la lista abierta. null = la clase de hoy o la última que dio (currentListClass).
 let listClassId = null;
 let supabaseSyncError = null;
+// true: la carga falló pero en pantalla hay datos guardados de una visita anterior.
+let supabaseSyncStale = false;
 let authenticatedUser = null;
 let authenticatedProfile = null;
 // Administración puede mirar la app como la ve un alumno real (solo lectura).
@@ -97,7 +104,12 @@ function createEmptyConnectedState() {
   };
 }
 
+// Sube cada vez que alguien entra o sale. Una consulta que termina con otro número es de la
+// persona anterior: se descarta, para no mezclarla con la siguiente ni dejarla en el teléfono.
+let sessionSerial = 0;
+
 function clearCurrentSessionState() {
+  sessionSerial += 1;
   state = {
     role: null,
     students: [],
@@ -108,6 +120,7 @@ function clearCurrentSessionState() {
   };
   activeChildId = null;
   supabaseSyncError = null;
+  supabaseSyncStale = false;
   classRosters = null;
   takenSessions = new Set();
   activeSessionKey = null;
@@ -116,6 +129,7 @@ function clearCurrentSessionState() {
   FEEDBACK_ENABLED = DEMO_MODE;
   myFeedback = [];
   feedbackCounts = null;
+  accessOverview = null;
   feedbackInbox = null;
   feedbackInboxAt = 0;
   feedbackInboxKey = '';
@@ -138,6 +152,7 @@ const icons = {
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
+  key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16 7l3 3"/>',
   chart: '<path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V7"/><path d="M17 16v-8"/>'
 };
 
@@ -173,6 +188,7 @@ const roleConfig = {
       // En la demo va solo en el menú lateral (la barra inferior ya lleva cinco). Con
       // datos reales Pases sale de la barra y «Datos» ocupa su lugar.
       ['datos', 'Completar datos', 'edit', { sidebarOnly: 'demo', shortLabel: 'Datos' }],
+      ['accesos', 'Accesos', 'key', { sidebarOnly: true }],
       ['comentarios', 'Comentarios', 'chat', { sidebarOnly: true }],
       ['encuesta', 'Encuesta', 'list', { sidebarOnly: true }],
       ['analitica', 'Uso de la app', 'chart', { sidebarOnly: true }]
@@ -944,6 +960,12 @@ function attendanceFor(classId, date = TODAY) {
 // ---------------------------------------------------------------------------
 // Helpers de WhatsApp y Normalización de Teléfonos
 // ---------------------------------------------------------------------------
+
+// WhatsApp de la academia para pedir ayuda desde la app: es el número que ya se publica en
+// los anuncios. Si cambia, se cambia solo aquí.
+const SUPPORT_WHATSAPP = '5210-7432';
+// Dirección pública de la app: la que va en las invitaciones por WhatsApp.
+const APP_PUBLIC_URL = 'https://app.inmotiongt.com/academia/';
 
 function normalizePhoneNumber(rawPhone) {
   if (!rawPhone || typeof rawPhone !== 'string') return null;
@@ -2076,6 +2098,8 @@ let MUSIC_ENABLED = DEMO_MODE;
 let FEEDBACK_ENABLED = DEMO_MODE;
 let myFeedback = [];
 let feedbackCounts = null;
+// Quién ya entró a la app (RPC access_overview, migración 021). null = la base aún no la tiene.
+let accessOverview = null;
 let feedbackClientId = '';
 let feedbackFilter = { status: 'nuevo', topic: null };
 let feedbackInbox = null;
@@ -2123,7 +2147,7 @@ const FEEDBACK_STATUS_LABELS = { nuevo: 'Nuevo', leido: 'Leído', resuelto: 'Res
 // Lo que todavía no funciona va en una sola línea al pie del inicio del alumno,
 // en vez de tres tarjetas o botones desactivados repartidos por la pantalla.
 function comingSoonStrip() {
-  const items = ['pagar tu mensualidad', 'pedir tu ticket de parqueo'];
+  const items = ['pagar tu mensualidad'];
   if (!ATTENDANCE_ENABLED) items.unshift('ver tu asistencia del mes');
   const list = items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}` : items[0];
   return `<p class="coming-soon-strip"><span class="tag">Pronto</span> Muy pronto podrás ${escapeHtml(list)} desde la app.</p>`;
@@ -2181,8 +2205,10 @@ const elements = {
 
 function persistState(nextState = state) {
   try {
-    const key = getStorageKey();
-    localStorage.setItem(key, JSON.stringify({ ...nextState, version: STATE_VERSION }));
+    // Sin nadie adentro no queda nada en el teléfono; la demo sí guarda sus datos ficticios.
+    if (DEMO_MODE || authenticatedUser?.id) {
+      localStorage.setItem(getStorageKey(), JSON.stringify({ ...nextState, version: STATE_VERSION }));
+    }
   } catch {
     throw new Error('No se pudo guardar en este navegador. Revisa el almacenamiento e intenta de nuevo.');
   }
@@ -2290,7 +2316,7 @@ function navMarkup(config, { mobile = false } = {}) {
     <a class="nav-item ${current === route ? 'is-active' : ''}" href="#/${escapeHtml(route)}" ${current === route ? 'aria-current="page"' : ''} data-route="${escapeHtml(route)}">
       <span class="nav-icon">${icon(iconName)}</span>
       <span>${escapeHtml(mobile && options.shortLabel ? options.shortLabel : label)}${!mobile && !routeFeatureEnabled(options) ? ' <small class="nav-soon">Pronto</small>' : ''}</span>
-      <span class="nav-index">0${index + 1}</span>
+      <span class="nav-index">${String(index + 1).padStart(2, '0')}</span>
     </a>
   `);
   if (!mobile || routes.length < 5) {
@@ -2402,7 +2428,7 @@ function endStudentPreview(route = 'alumnos') {
 }
 
 function enterDemo(role, route = 'inicio') {
-  if (!roleConfig[role]) return;
+  if (!roleConfig[role] || (!DEMO_MODE && !authenticatedUser)) return;
   activeRole = role;
   activeRoute = route;
   persistOrWarn({ ...state, role });
@@ -2499,17 +2525,16 @@ function setMenuOpen(open, { moveFocus = false } = {}) {
   if (open && moveFocus) elements.sidebar?.querySelector(FOCUSABLE_SELECTOR)?.focus();
 }
 
-function renderApp() {
+function renderApp({ keepScroll = false } = {}) {
   TODAY = new Date();
   updateShell();
   if (isSupabaseConnected && !DEMO_MODE) trackScreen(activeRole, activeRoute);
   const key = `${activeRole}:${activeRoute}`;
   const renderer = renderers[key] || renderers[`${activeRole}:inicio`];
   const errorBanner = (isSupabaseConnected && supabaseSyncError) ? `
-    <div class="empty-state" style="margin-bottom:24px;border:1px solid var(--red);text-align:left;">
-      <strong style="color:var(--red)">Error de sincronización con Supabase</strong>
-      <p class="payment-meta" style="margin:8px 0">${escapeHtml(supabaseSyncError)}</p>
-      <button class="button button--red button--small" type="button" id="retrySupabaseSync">Reintentar conexión</button>
+    <div class="sync-notice" role="status">
+      <p><strong>${supabaseSyncStale ? 'Estás viendo lo último que se guardó' : 'No se pudieron cargar tus datos'}</strong> Revisa tu conexión e intenta de nuevo.</p>
+      <button class="button button--light button--small" type="button" id="retrySupabaseSync">Reintentar</button>
     </div>
   ` : '';
   const previewStudent = studentPreviewId ? currentStudent() : null;
@@ -2519,7 +2544,7 @@ function renderApp() {
       <button class="button button--light button--small" type="button" data-end-preview>Volver a administración</button>
     </div>
   ` : '';
-  elements.content.innerHTML = `<div class="page-enter">${previewBanner}${errorBanner}${renderer()}</div>`;
+  elements.content.innerHTML = `<div class="${keepScroll ? '' : 'page-enter'}">${previewBanner}${errorBanner}${renderer()}</div>`;
   document.querySelector('#retrySupabaseSync')?.addEventListener('click', async () => {
     const btn = document.querySelector('#retrySupabaseSync');
     if (btn) {
@@ -2528,6 +2553,7 @@ function renderApp() {
     }
     await syncWithSupabase();
   });
+  if (keepScroll) return;
   setMenuOpen(false);
   window.scrollTo({ top: 0, behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
 }
@@ -2549,7 +2575,9 @@ function routeTo(route) {
   elements.content.focus({ preventScroll: true });
 }
 
-function weekStrip(classes = classData) {
+// highlight: pinta los días con clase. Solo con las clases de una persona; con el horario
+// completo casi todos los días tienen y no diría nada.
+function weekStrip(classes = classData, { highlight = false } = {}) {
   const monday = addDays(TODAY, -((startOfDay(TODAY).getDay() + 6) % 7));
   const perWeekday = classes.reduce((acc, item) => {
     acc[item.weekday] = (acc[item.weekday] || 0) + 1;
@@ -2561,38 +2589,9 @@ function weekStrip(classes = classData) {
     const note = total ? `${total} clase${total === 1 ? '' : 's'}` : '';
     const isToday = daysBetween(date) === 0;
     const dateKeyStr = dayKey(date);
-    return `<button class="day-pill is-clickable ${isToday ? 'is-today' : ''}" type="button" data-calendar-jump="${escapeHtml(dateKeyStr)}" aria-label="Ver clases del ${escapeHtml(longDate(date))}: ${total ? `${total} clase${total === 1 ? '' : 's'}` : 'sin clases'}">
+    return `<button class="day-pill is-clickable ${isToday ? 'is-today' : ''} ${highlight && total ? 'has-class' : ''}" type="button" data-calendar-jump="${escapeHtml(dateKeyStr)}" aria-label="Ver clases del ${escapeHtml(longDate(date))}: ${total ? `${total} clase${total === 1 ? '' : 's'}` : 'sin clases'}">
       <span>${escapeHtml(WEEKDAY_SHORT[date.getDay()])}</span><strong>${escapeHtml(date.getDate())}</strong><small>${escapeHtml(note)}</small>
     </button>`;
-  }).join('')}</div>`;
-}
-
-function classCards(classes = scheduledClasses().slice(0, 3), empty = null) {
-  if (!classes.length) {
-    return `<div class="empty-state"><strong>${escapeHtml(empty?.title || 'Sin clases')}</strong>${escapeHtml(empty?.detail || 'No hay clases programadas en esta demostración.')}</div>`;
-  }
-  return `<div class="cards-grid">${classes.map((item, index) => {
-    const contextDateKey = item.date ? dayKey(item.date) : '';
-    const dateLabelStr = item.fullDateLabel || (item.date ? longDate(item.date) : item.dateLabel);
-    return `
-    <article class="class-card ${index === 0 ? 'is-featured' : ''}">
-      <span class="class-card-index">0${index + 1}</span>
-      <div class="class-card-top">
-        <span class="tag ${index === 0 ? 'tag--dark' : ''}">${escapeHtml(item.day)} · ${escapeHtml(item.time)}</span>
-        ${index === 0 ? '<span class="status-dot">Próxima</span>' : ''}
-      </div>
-      <h3>${escapeHtml(item.name)}</h3>
-      <p class="class-card-date">${escapeHtml(dateLabelStr)}</p>
-      <p>${escapeHtml(item.teacher)} · ${escapeHtml(item.room)}</p>
-      <div class="class-card-foot">
-        <span>${escapeHtml(item.level)}</span>
-        <div class="class-card-actions">
-          <button class="button button--small button--light" type="button" data-class-detail="${escapeHtml(item.id)}" data-context-date="${escapeHtml(contextDateKey)}" aria-label="Ver detalles de ${escapeHtml(item.name)}">Ver detalles</button>
-          ${canRequestSongFor(item.id) ? `<button class="button button--small button--light" type="button" data-open-music-modal="${escapeHtml(item.id)}" aria-label="Sugerir una canción para ${escapeHtml(item.name)}">Canción 🎶</button>` : ''}
-        </div>
-      </div>
-    </article>
-  `;
   }).join('')}</div>`;
 }
 
@@ -2678,73 +2677,56 @@ function studentMusicSection() {
   }
   const suggestions = student ? (state.musicSuggestions || []).filter((s) => s.studentId === student.id) : [];
   const enrolledClasses = student ? songClassesForStudent(student.id) : [];
+  // Sin clases para pedir ni canciones enviadas no hay nada que hacer aquí todavía.
+  if (!enrolledClasses.length && !suggestions.length) return '';
+  const row = (c) => `
+    <button type="button" data-open-music-modal="${escapeHtml(c.id)}" aria-label="Pedir una canción para ${escapeHtml(c.name)}, ${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}">
+      <span><strong>${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}</strong><small>${escapeHtml(c.name)}</small></span>
+      <b>Pedir</b>
+    </button>`;
 
   return `
     <section class="section music-section">
-      <div class="section-head">
-        <div>
-          <span class="eyebrow">La Rockola In Motion</span>
-          <h2>Pide una canción para la clase</h2>
-          <p>Elige una de tus clases y sugiérele una canción a tu maestro.</p>
-        </div>
+      <div class="rockola">
+        <span class="rockola-disc" aria-hidden="true"></span>
+        <h2>Pon tú la canción de la clase</h2>
+        <p>Es la Rockola In Motion: elige tu clase y pídesela a tu maestro.</p>
+        ${enrolledClasses.length ? `<div class="rockola-classes">${enrolledClasses.slice(0, 4).map(row).join('')}</div>
+        ${enrolledClasses.length > 4 ? `<details class="more-rows"><summary>Ver ${enrolledClasses.length === 5 ? 'la otra' : `las otras ${enrolledClasses.length - 4}`}</summary><div class="rockola-classes">${enrolledClasses.slice(4).map(row).join('')}</div></details>` : ''}` : `<p>${escapeHtml(songEmptyReason(student))}</p>`}
       </div>
 
-      <div class="music-class-picker">
-        <p class="music-picker-label">1. Elige tu clase para sugerir:</p>
-        ${enrolledClasses.length ? '' : `<div class="empty-state"><strong>Todavía no tienes clases para pedir</strong>${escapeHtml(songEmptyReason(student))}</div>`}
-        <div class="music-picker-grid">
-          ${enrolledClasses.map((c) => `
-            <button type="button" class="music-class-btn" data-open-music-modal="${escapeHtml(c.id)}">
-              <span class="music-class-btn-icon" aria-hidden="true">🎵</span>
-              <span class="music-class-btn-info">
-                <strong>${escapeHtml(c.name)}</strong>
-                <small>${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)} · ${escapeHtml(c.teacher)}</small>
-              </span>
-              <span class="music-class-btn-action" aria-hidden="true">Sugerir canción ↗</span>
-            </button>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="music-suggestions-list-block">
+      ${suggestions.length === 0 ? '' : `<div class="music-suggestions-list-block">
         <div class="music-subhead">
           <h3>Tus canciones sugeridas</h3>
           <span class="music-count-badge">${suggestions.length === 1 ? '1 canción' : `${suggestions.length} canciones`}</span>
         </div>
 
-        ${suggestions.length === 0 ? `
-          <div class="empty-state">
-            <strong>Todavía no sugeriste canciones</strong>
-            <p>Elige una de tus clases arriba para sugerir tu primera canción.</p>
-          </div>
-        ` : `
-          <div class="music-cards-grid">
-            ${suggestions.map((item) => `
-              <article class="music-card ${item.status === 'accepted' ? 'is-accepted' : ''}">
-                <div class="music-card-header">
-                  <span class="mood-badge mood-badge--${escapeHtml(item.moodId)}">
-                    <span class="mood-emoji" aria-hidden="true">${escapeHtml(item.moodEmoji)}</span>
-                    <span>${escapeHtml(item.moodLabel)}</span>
-                  </span>
-                  <span class="music-status-pill ${item.status === 'accepted' ? 'is-accepted' : 'is-pending'}">
-                    ${item.status === 'accepted' ? '🎧 En playlist' : '⏳ Enviada'}
-                  </span>
+        <div class="music-cards-grid">
+          ${suggestions.map((item) => `
+            <article class="music-card ${item.status === 'accepted' ? 'is-accepted' : ''}">
+              <div class="music-card-header">
+                <span class="mood-badge mood-badge--${escapeHtml(item.moodId)}">
+                  <span class="mood-emoji" aria-hidden="true">${escapeHtml(item.moodEmoji)}</span>
+                  <span>${escapeHtml(item.moodLabel)}</span>
+                </span>
+                <span class="music-status-pill ${item.status === 'accepted' ? 'is-accepted' : 'is-pending'}">
+                  ${item.status === 'accepted' ? '🎧 En playlist' : '⏳ Enviada'}
+                </span>
+              </div>
+              <div class="music-card-body">
+                <h3 class="music-song-title">${escapeHtml(item.song || 'Cualquier canción')}</h3>
+                <p class="music-song-artist">${escapeHtml(item.artist || 'Artista sin especificar')}</p>
+                <div class="music-class-meta">
+                  <span>${escapeHtml(item.className)}</span> · <small>Profe ${escapeHtml(item.teacherName)}</small>
                 </div>
-                <div class="music-card-body">
-                  <h3 class="music-song-title">${escapeHtml(item.song || 'Cualquier canción')}</h3>
-                  <p class="music-song-artist">${escapeHtml(item.artist || 'Artista sin especificar')}</p>
-                  <div class="music-class-meta">
-                    <span>${escapeHtml(item.className)}</span> · <small>Profe ${escapeHtml(item.teacherName)}</small>
-                  </div>
-                </div>
-                <div class="music-card-footer">
-                  ${item.liked ? '<span class="music-badge-liked" title="Al maestro le encantó tu sugerencia">❤️ Al profe le gustó</span>' : '<span class="music-pending-label">Esperando al profe</span>'}
-                </div>
-              </article>
-            `).join('')}
-          </div>
-        `}
-      </div>
+              </div>
+              <div class="music-card-footer">
+                ${item.liked ? '<span class="music-badge-liked" title="Al maestro le encantó tu sugerencia">❤️ Al profe le gustó</span>' : '<span class="music-pending-label">Esperando al profe</span>'}
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      </div>`}
     </section>
   `;
 }
@@ -2764,6 +2746,12 @@ function teacherMusicSection() {
       : forTeacher;
 
   const pendingCount = forTeacher.filter((s) => s.status === 'pending').length;
+  if (!forTeacher.length) {
+    return `
+    <section class="section music-section">
+      <div class="section-head"><div><h2>Canciones pedidas</h2><p>Todavía nadie pidió. Cuéntales que pueden hacerlo desde su inicio, en «La Rockola».</p></div></div>
+    </section>`;
+  }
 
   return `
     <section class="section music-section">
@@ -3023,12 +3011,6 @@ function renderStudentHome() {
   const paid = payment?.status === 'Pagado';
   const own = upcomingClasses(classesForStudent(studentId));
   const next = own[0];
-  const [hour, meridiem] = next?.time.split(' ') || [];
-  const allowanceLine = allowanceUnknown
-    ? 'Cupo mensual por confirmar'
-    : allowance === null
-      ? 'Asistencia sin límite este mes'
-      : `${remaining} de ${allowance} disponibles este mes`;
   const attendanceNote = allowanceUnknown
     ? `Llevas ${attended} clase${attended === 1 ? '' : 's'} este mes. El plan guardado no está en el catálogo de la demo, así que su cupo está por confirmar.`
     : allowance === null
@@ -3038,75 +3020,22 @@ function renderStudentHome() {
       : remaining === 0
         ? `Usaste las ${allowance} clases del plan este mes.`
         : `${remaining} clase${remaining === 1 ? '' : 's'} disponible${remaining === 1 ? '' : 's'} este mes.`;
+  const others = own.slice(1, 4);
   return `
-    <header class="student-welcome">
-      <div>
-        <p class="student-welcome-kicker">Tu espacio In Motion</p>
-        <h1>${escapeHtml(greeting())}, ${escapeHtml(firstName)}</h1>
-        <p>${escapeHtml(longDate(TODAY))}</p>
-      </div>
-      <span class="student-welcome-mark" aria-hidden="true">IM</span>
-    </header>
-    ${birthdayPromptCard()}
+    ${studentStage(next, { firstName, checkedIn })}
     ${feedbackReplyNotice()}
-    ${surveyCard()}
     ${analyticsNoticeCard()}
-    ${isSupabaseConnected && !studentPreviewId && authenticatedProfile && authenticatedProfile.birth_date && !authenticatedProfile.email ? `
-    <section class="section">
-      <article class="surface-card">
-        <p class="eyebrow">Completa tus datos</p>
-        <p class="payment-meta">Agrega tu correo y un contacto de emergencia. Así la academia puede avisarte de cambios de horario y eventos.</p>
-        <div class="form-actions"><button class="button button--red" type="button" data-open-my-data>Completar mis datos</button></div>
-      </article>
-    </section>` : ''}
+    ${practiceVideosSection(student)}
+    ${homePromptCard()}
 
-    <section class="student-hero">
-      <div class="student-hero-copy">
-        <div>
-          <p class="eyebrow">In Motion Dance Academy</p>
-          <h2 class="hero-title">¡Bailando se<br/><span>vive mejor!</span></h2>
-        </div>
-        <div class="hero-foot">
-          <button class="button button--red" type="button" data-go="clases">Ver mis clases <span aria-hidden="true">→</span></button>
-          <p>${checkedIn ? 'Tu asistencia de hoy ya quedó registrada.' : 'Todo listo para moverte, aprender y disfrutar.'}</p>
-        </div>
-      </div>
-      <aside class="next-class ${next ? 'is-clickable' : 'is-empty'}" ${next ? `data-class-detail="${escapeHtml(next.id)}" data-context-date="${escapeHtml(dayKey(next.date))}" role="button" tabindex="0" aria-label="Ver detalles de la próxima clase: ${escapeHtml(next.name)}, ${escapeHtml(next.fullDateLabel)} a las ${escapeHtml(next.time)}"` : ''}>
-        <div class="next-class-label">
-          <span>Próxima clase</span>
-          <span>${next?.isOngoing ? 'En curso' : '01'}</span>
-        </div>
-        ${next ? `
-          <time>
-            <strong>${escapeHtml(hour)}</strong>
-            <span>${escapeHtml(meridiem)} · ${escapeHtml(next.day)}</span>
-          </time>
-          <div class="next-class-info">
-            <h2>${escapeHtml(next.name)}</h2>
-            <p class="next-class-date">📅 ${escapeHtml(next.fullDateLabel)}</p>
-            <p>${escapeHtml(next.teacher)} · ${escapeHtml(next.room)}</p>
-            <div class="next-class-btn-wrap">
-              <span class="next-class-cta">Ver detalles de la clase <span aria-hidden="true">→</span></span>
-            </div>
-          </div>
-        ` : `
-          <div class="next-class-empty-box">
-            <p class="next-class-empty-title">Sin próximas clases programadas</p>
-            <p class="next-class-empty-text">No tienes clases asignadas para los próximos días. Consulta el calendario para ver los horarios de la academia.</p>
-            <button class="button button--small button--light" type="button" data-go="clases">Ver calendario de clases →</button>
-          </div>
-        `}
-      </aside>
+    <section class="section">
+      <div class="section-head"><div><h2>Esta semana</h2><p>${attended && !ATTENDANCE_ENABLED ? `Llevas ${attended} clase${attended === 1 ? '' : 's'} registrada${attended === 1 ? '' : 's'} este mes.` : `Tu agenda del ${escapeHtml(weekRange())}.`}</p></div><button class="text-button" type="button" data-go="clases">Ver calendario →</button></div>
+      ${weekStrip(classesForStudent(studentId), { highlight: true })}
+      ${classRows(others)}
     </section>
 
     <section class="section ${ATTENDANCE_ENABLED ? 'split-grid' : ''}">
-      <article class="surface-card">
-        <p class="eyebrow">Mensualidad · ${escapeHtml(monthName(TODAY))}</p>
-        <div class="payment-status">
-          <div><p class="payment-amount">Q ${escapeHtml(payment ? formatAmount(shownMonthAmount(payment)) : '—')}</p><p class="payment-meta">${escapeHtml(studentPaymentLabel(studentId, payment))} · ${escapeHtml(paymentDateText(payment))}${abonoSummary(payment) ? `<br/>${escapeHtml(abonoSummary(payment))}` : ''}<br/>${plan.noPlan ? 'Tu plan se confirma en recepción' : `${escapeHtml(plan.planName)} · ${escapeHtml(priceText(plan.price))}${plan.needsReview ? '' : ' al mes'}`}</p></div>
-          <button class="button ${paid ? 'button--light' : ''}" type="button" data-student-payment>${paid ? 'Ver comprobante' : 'Ver detalle'}</button>
-        </div>
-      </article>
+      ${studentMonthCard(studentId, plan, payment)}
       ${!ATTENDANCE_ENABLED ? '' : `<article class="surface-card">
         <p class="eyebrow">Asistencia del mes</p>
         ${allowance === null || allowanceUnknown
@@ -3116,26 +3045,177 @@ function renderStudentHome() {
       </article>`}
     </section>
 
-    <div class="journey-actions" role="group" aria-label="Explora la academia">
-      <a class="journey-featured" href="../index.html"><span class="journey-icon">${icon('play')}</span><span><strong>Videos para practicar</strong><small>Repasa en casa los pasos de tus clases</small></span><span aria-hidden="true">→</span></a>
-      <button type="button" data-go="planes"><span class="journey-icon">${icon('money')}</span><span><strong>Encuentra tu plan</strong><small>Compara opciones a tu ritmo</small></span><span aria-hidden="true">↗</span></button>
-    </div>
-    <section class="section">
-      <div class="section-head"><div><h2>Esta semana</h2><p>Tu agenda de clases del ${escapeHtml(weekRange())}.</p></div><button class="text-button" type="button" data-go="clases">Ver calendario →</button></div>
-      ${weekStrip(classesForStudent(studentId))}
-    </section>
-
-    <section class="section">
-      <div class="section-head"><div><h2>Tus próximas clases</h2><p>${plan.noPlan ? 'Tu plan se confirma en recepción' : `${escapeHtml(plan.planName)} · ${escapeHtml(allowanceLine)}`}</p></div></div>
-      ${classCards(own, { title: 'Sin clases asignadas', detail: 'Todavía no tienes clases asignadas. Consulta el calendario para ver los horarios.' })}
-    </section>
-
-    ${feedbackCard()}
-
-    ${comingSoonStrip()}
-
     ${MUSIC_ENABLED ? studentMusicSection() : ''}
+    ${feedbackCard()}
+    ${comingSoonStrip()}
   `;
+}
+
+// Lo primero que ve el alumno: el escenario con su próxima clase, como el cartel de una
+// función (mismos bailarines de la pantalla de acceso). La entrada se anima una sola vez.
+let stageShown = false;
+
+function stageFrame({ hello, main, actions = '', variant = '', live = false }) {
+  const enter = stageShown ? '' : ' is-entering';
+  stageShown = true;
+  return `
+    <section class="stage${variant ? ` stage--${variant}` : ''}${enter}${live ? ' is-live' : ''}">
+      <h1 class="stage-hello">${escapeHtml(hello)}</h1>
+      <div class="stage-main">${main}</div>
+      ${actions ? `<div class="stage-actions">${actions}</div>` : ''}
+    </section>`;
+}
+
+// La hora en grande y debajo la clase. `verb` completa la frase: «Hoy bailas», «Mañana das clase».
+function stageClock(next, { verb, meta }) {
+  const days = daysBetween(next.date);
+  const when = next.isOngoing ? 'Está pasando ahora' : days === 0 ? `Hoy ${verb}` : days === 1 ? `Mañana ${verb}` : `${longDate(next.date)}`;
+  const [hour, meridiem = ''] = String(next.time).split(' ');
+  const left = next.isOngoing || days > 1 ? '' : relativeStart(next);
+  return `
+        <p class="stage-when">${escapeHtml(when)}${left ? ` <span>${escapeHtml(left)}</span>` : ''}</p>
+        <p class="stage-time">${escapeHtml(hour)}<small>${escapeHtml(meridiem)}</small></p>
+        <h2 class="stage-class">${escapeHtml(next.name)}</h2>
+        <p class="stage-meta">${escapeHtml(meta)}</p>`;
+}
+
+function stageText({ when, title, text }) {
+  return `
+        <p class="stage-when">${escapeHtml(when)}</p>
+        <h2 class="stage-class stage-class--big">${escapeHtml(title)}</h2>
+        <p class="stage-meta">${escapeHtml(text)}</p>`;
+}
+
+function studentStage(next, { firstName, checkedIn = false }) {
+  const hello = `${greeting()}, ${firstName}`;
+  if (!next) {
+    return stageFrame({
+      hello,
+      main: stageText({ when: '¡Bailando se vive mejor!', title: 'Elige tu próxima clase', text: 'Todavía no tienes clases en tu agenda. Mira los horarios y pregunta en recepción cuál es tu grupo.' }),
+      actions: '<button class="button button--red" type="button" data-go="clases">Ver horarios</button>'
+    });
+  }
+  return stageFrame({
+    hello,
+    live: next.isOngoing,
+    main: stageClock(next, { verb: 'bailas', meta: `${next.teacher} · ${next.room}${checkedIn ? ' · Tu asistencia de hoy ya quedó registrada' : ''}` }),
+    actions: `
+        <button class="button button--red" type="button" data-class-detail="${escapeHtml(next.id)}" data-context-date="${escapeHtml(dayKey(next.date))}" aria-label="Ver detalles de ${escapeHtml(next.name)}, ${escapeHtml(next.fullDateLabel)} a las ${escapeHtml(next.time)}">Ver detalles</button>
+        ${canRequestSongFor(next.id) ? `<button class="button stage-ghost" type="button" data-open-music-modal="${escapeHtml(next.id)}">Pedir una canción</button>` : ''}`
+  });
+}
+
+// Pendientes con su cantidad en grande: cada fila lleva directo a resolverlo.
+function todoRows(items) {
+  const rows = items.filter(Boolean);
+  if (!rows.length) return '';
+  return `<div class="todo-rows">${rows.map((item) => `
+    <button class="todo-row" type="button" ${item.attrs}>
+      <b class="todo-count">${escapeHtml(item.count)}</b>
+      <span class="todo-text"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span>
+      <span class="class-row-go" aria-hidden="true">→</span>
+    </button>`).join('')}</div>`;
+}
+
+// Las clases que siguen, en filas: la próxima ya tiene su tarjeta arriba.
+function classRows(classes) {
+  if (!classes.length) return '';
+  return `<div class="class-rows">${classes.map((item) => `
+    <button class="class-row" type="button" data-class-detail="${escapeHtml(item.id)}" data-context-date="${escapeHtml(dayKey(item.date))}" aria-label="Ver detalles de ${escapeHtml(item.name)}, ${escapeHtml(item.fullDateLabel)} a las ${escapeHtml(item.time)}">
+      <span class="class-row-when"><b>${escapeHtml(item.day)}</b>${escapeHtml(item.time)}</span>
+      <span class="class-row-what"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.dateLabel)} · ${escapeHtml(item.teacher)}</small></span>
+      <span class="class-row-go" aria-hidden="true">→</span>
+    </button>`).join('')}</div>`;
+}
+
+// La mensualidad del mes. Sin plan cargado no se muestra «Q —» ni «Sin registro»: a la
+// mayoría de alumnos todavía no se les ha cargado y parecía que debían algo.
+function studentMonthCard(studentId, plan, payment) {
+  const paid = payment?.status === 'Pagado';
+  if (!payment && plan.noPlan) {
+    return `
+      <article class="surface-card month-card">
+        <p class="eyebrow">Tu mensualidad</p>
+        <h2>Tu plan todavía no está en la app</h2>
+        <p class="payment-meta">Recepción lo está completando. No tienes que hacer nada; si quieres comparar opciones, aquí están los planes y precios.</p>
+        <div class="form-actions"><button class="button button--light" type="button" data-go="planes">Ver planes</button></div>
+      </article>`;
+  }
+  return `
+      <article class="surface-card month-card">
+        <p class="eyebrow">Mensualidad · ${escapeHtml(monthName(TODAY))}</p>
+        <div class="payment-status">
+          <div><p class="payment-amount">${escapeHtml(payment ? `Q ${formatAmount(shownMonthAmount(payment))}` : priceText(plan.price))}</p><p class="payment-meta">${escapeHtml(payment ? `${studentPaymentLabel(studentId, payment)} · ${paymentDateText(payment)}` : `La mensualidad de ${monthName(TODAY)} todavía no se ha abierto.`)}${abonoSummary(payment) ? `<br/>${escapeHtml(abonoSummary(payment))}` : ''}<br/>${plan.noPlan ? 'Tu plan se confirma en recepción' : `${escapeHtml(plan.planName)} · ${escapeHtml(priceText(plan.price))}${plan.needsReview ? '' : ' al mes'}`}</p></div>
+          <button class="button ${paid ? 'button--light' : ''}" type="button" data-student-payment>${paid ? 'Ver comprobante' : 'Ver detalle'}</button>
+        </div>
+      </article>`;
+}
+
+// ---------------------------------------------------------------------------
+// Videos para practicar en el inicio del alumno
+// Es lo que más se usa: van arriba y elegidos según su grupo. La lista vive en el catálogo
+// (assets/js/practice-videos.js). Esa carga es opcional: si no está, queda el enlace de siempre.
+// ---------------------------------------------------------------------------
+const CATALOG_URL = '../index.html';
+const PRACTICE_VIDEOS_MODULE = '../../../assets/js/practice-videos.js';
+let practiceVideos = null; // módulo del catálogo; null = cargando, false = no disponible
+
+function loadPracticeVideos() {
+  import(PRACTICE_VIDEOS_MODULE)
+    .then((module) => { practiceVideos = module; })
+    .catch(() => { practiceVideos = false; })
+    .finally(() => {
+      const slot = elements.content.querySelector('#practiceVideos');
+      const student = currentStudent();
+      if (slot && student) slot.innerHTML = practiceVideosMarkup(student);
+    });
+}
+
+// El catálogo guarda en el dispositivo los últimos videos vistos (assets/js/storage.js).
+function recentVideoIds() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('inmotion_catalog_storage_v1'));
+    return Array.isArray(saved?.recentIds) ? saved.recentIds.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function practiceVideosSection(student) {
+  return `<section class="section practice-section" id="practiceVideos">${practiceVideosMarkup(student)}</section>`;
+}
+
+function practiceVideosMarkup(student) {
+  const catalogLink = `<a class="text-button" href="${CATALOG_URL}">Ver todos →</a>`;
+  if (practiceVideos === false) {
+    return `<div class="journey-actions" role="group" aria-label="Videos">
+      <a class="journey-featured" href="${CATALOG_URL}"><span class="journey-icon">${icon('play')}</span><span><strong>Videos para practicar</strong><small>Repasa en casa los pasos de tus clases</small></span><span aria-hidden="true">→</span></a>
+    </div>`;
+  }
+  if (!practiceVideos) {
+    return `
+      <div class="section-head"><div><h2>Videos para practicar</h2><p>Repasa en casa los pasos de tus clases.</p></div>${catalogLink}</div>
+      <div class="practice-row" aria-hidden="true">${'<span class="practice-card is-loading"></span>'.repeat(3)}</div>`;
+  }
+  const { videos, exact } = practiceVideos.recommendedVideos({ level: student?.level, classIds: student?.classIds });
+  // El último que vio va de primero, para seguir donde se quedó.
+  const lastId = studentPreviewId ? null : recentVideoIds().find((id) => practiceVideos.PRACTICE_PRESET_RECORDS.some((item) => item.id === id));
+  const last = lastId ? practiceVideos.PRACTICE_PRESET_RECORDS.find((item) => item.id === lastId) : null;
+  const list = [last, ...videos.filter((item) => item.id !== last?.id)].filter(Boolean).slice(0, 6);
+  return `
+    <div class="section-head"><div><h2>${exact ? 'Practica lo de tu nivel' : 'Videos para practicar'}</h2><p>Repasa en casa los pasos de tus clases.</p></div>${catalogLink}</div>
+    <div class="practice-row">
+      ${list.map((item) => {
+        const [title] = String(item.step_name).split(' · ');
+        return `
+        <a class="practice-card" href="${CATALOG_URL}#video=${escapeHtml(item.id)}">
+          <img src="../${escapeHtml(String(item.thumbnail_url).replace(/^\.\//, ''))}" alt="" loading="lazy" decoding="async" width="300" height="400" />
+          ${item.id === last?.id ? '<span class="practice-tag">Sigue aquí</span>' : ''}
+          <span class="practice-text"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(item.level)}</small></span>
+          <span class="practice-play" aria-hidden="true">${icon('play')}</span>
+        </a>`;
+      }).join('')}
+    </div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -3774,6 +3854,16 @@ function membershipStatusMarkup(student) {
   const payment = monthlyPaymentFor(student.id);
   const status = studentPaymentLabel(student.id, payment);
   const paid = payment?.status === 'Pagado';
+  if (!payment && plan.noPlan) {
+    return `
+    <section class="section">
+      <div class="section-head"><div><h2>Mensualidad</h2><p>Se consulta aparte del carné: el carné no vence.</p></div></div>
+      <article class="surface-card">
+        <h2>${activeRole === 'guardian' ? 'El plan todavía no está en la app' : 'Tu plan todavía no está en la app'}</h2>
+        <p class="payment-meta">Recepción lo está completando. ${activeRole === 'guardian' ? 'Mientras tanto, el carné funciona igual.' : 'Mientras tanto, tu carné funciona igual.'}</p>
+      </article>
+    </section>`;
+  }
   return `
     <section class="section">
       <div class="section-head">
@@ -3787,7 +3877,7 @@ function membershipStatusMarkup(student) {
         <p class="eyebrow">${escapeHtml(currentPeriodLabel())}</p>
         <p class="payment-amount">${escapeHtml(payment ? `Q ${formatAmount(shownMonthAmount(payment))}` : priceText(plan.price))}</p>
         <p class="payment-meta">${escapeHtml(status)} · ${escapeHtml(paymentDateText(payment))}${abonoSummary(payment) ? `<br/>${escapeHtml(abonoSummary(payment))}` : ''}<br/>${escapeHtml(plan.planName)}${planReviewTag(plan)} · ${escapeHtml(priceText(plan.price))}${plan.needsReview ? '' : ' al mes'}${payment ? '' : ' · cuota del plan, sin registro para este mes'}</p>
-        ${plan.needsReview ? '<p class="payment-meta">El plan guardado no figura en el catálogo de la demo. Se conserva tal cual y no se le asigna una cuota: corrígelo desde administración antes de registrar un pago.</p>' : ''}
+        ${plan.needsReview && !plan.noPlan ? `<p class="payment-meta">${DEMO_MODE ? 'El plan guardado no figura en el catálogo de la demo. Se conserva tal cual y no se le asigna una cuota: corrígelo desde administración antes de registrar un pago.' : 'Recepción está confirmando los datos de este plan.'}</p>` : ''}
       </article>
     </section>`;
 }
@@ -3900,53 +3990,70 @@ function relativeStart(item) {
   return '';
 }
 
-function teacherCards(limit = 4) {
+function teacherCards(limit = 4, skipId = null) {
   const teacher = currentTeacher();
-  const own = upcomingClasses(teacherClasses()).slice(0, limit);
+  const own = upcomingClasses(teacherClasses()).filter((item) => item.id !== skipId).slice(0, limit);
   if (!own.length) {
+    if (skipId) return '';
     const teacherName = teacher?.name || 'El maestro';
     return `<div class="empty-state"><strong>Sin clases asignadas</strong>${escapeHtml(teacherName)} todavía no tiene clases asignadas. Administración las asigna en «Completar datos».</div>`;
   }
-  return `<div class="teacher-day-grid">${own.map((item) => {
+  return `<div class="class-rows">${own.map((item) => {
     const today = daysBetween(item.startsAt) === 0;
     const count = rosterFor(item.id).length;
     return `
-    <article class="teacher-class">
-      <div class="teacher-class-time">${escapeHtml(item.time).replace(' ', '<br/>')}</div>
-      <div><span class="tag ${today ? 'tag--red' : ''}">${escapeHtml(today ? 'Hoy' : `${WEEKDAY_SHORT[item.startsAt.getDay()]} ${shortDate(item.startsAt)}`)}</span><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.room)} · ${count} alumno${count === 1 ? '' : 's'} en lista</p></div>
-      <button class="button button--small ${today ? 'button--red' : 'button--light'}" type="button" data-take-attendance="${escapeHtml(item.id)}" aria-label="${today ? 'Pasar lista' : 'Ver alumnos'} de ${escapeHtml(item.name)}">${today ? 'Pasar lista' : 'Ver alumnos'}</button>
-    </article>
-  `;
+    <button class="class-row" type="button" data-take-attendance="${escapeHtml(item.id)}" aria-label="${today ? 'Pasar lista' : 'Ver alumnos'} de ${escapeHtml(item.name)}, ${escapeHtml(item.fullDateLabel)} a las ${escapeHtml(item.time)}">
+      <span class="class-row-when"><b>${escapeHtml(today ? 'Hoy' : item.day)}</b>${escapeHtml(item.time)}</span>
+      <span class="class-row-what"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.dateLabel)} · ${count} alumno${count === 1 ? '' : 's'}</small></span>
+      ${today ? '<span class="class-row-tag">Pasar lista</span>' : '<span class="class-row-go" aria-hidden="true">→</span>'}
+    </button>`;
   }).join('')}</div>`;
+}
+
+// Clases de los últimos días sin lista: las tres más recientes a la vista y el resto al abrir.
+function missingListsSection(missing) {
+  if (!missing.length) return '';
+  const row = ({ item, date }) => `
+    <button class="class-row" type="button" data-take-attendance="${escapeHtml(item.id)}" data-session-date="${escapeHtml(dayKey(date))}" aria-label="Pasar lista de ${escapeHtml(item.name)}, ${escapeHtml(longDate(date))}">
+      <span class="class-row-when"><b>${escapeHtml(WEEKDAY_SHORT[date.getDay()])}</b>${escapeHtml(shortDate(date))}</span>
+      <span class="class-row-what"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.time)} · ${rosterFor(item.id).length} alumnos</small></span>
+      <span class="class-row-tag">Pasar lista</span>
+    </button>`;
+  const rest = missing.slice(3);
+  return `
+      <section class="section">
+        <div class="section-head"><div><h2>Te falta${missing.length === 1 ? '' : 'n'} ${missing.length === 1 ? 'una lista' : `${missing.length} listas`}</h2><p>Puedes pasarlas hasta dos semanas después de la clase.</p></div></div>
+        <div class="class-rows">${missing.slice(0, 3).map(row).join('')}</div>
+        ${rest.length ? `<details class="more-rows"><summary>Ver ${rest.length === 1 ? 'la otra' : `las otras ${rest.length}`}</summary><div class="class-rows">${rest.map(row).join('')}</div></details>` : ''}
+      </section>`;
 }
 
 function teacherPaymentsSection(classes) {
   const pending = teacherPendingPayments(classes);
   const monthLabel = monthName(TODAY);
-  return `
-    <section class="section">
-      <div class="section-head"><div><h2>Pagos pendientes de ${escapeHtml(monthLabel)}</h2><p>Alumnos de tus clases que aún no pagan la mensualidad. Recuérdales en persona; el pago lo registra recepción.</p></div></div>
-      ${pending.length ? `
-        <div class="teacher-pay-list">
-          ${pending.map(({ student, status, classes: names }) => `
+  const row = ({ student, status, classes: names }) => `
             <div class="teacher-pay-row">
               <span class="avatar" aria-hidden="true">${escapeHtml(student.initials || initials(student.name))}</span>
               <span class="teacher-pay-name"><strong>${escapeHtml(student.name)}</strong><small>${escapeHtml(names.join(' · '))}</small></span>
               <span class="status-pill ${status === 'en_mora' ? 'is-mora' : 'is-due'}">${escapeHtml(ROSTER_PAYMENT_LABELS[status])}</span>
-            </div>
-          `).join('')}
-        </div>
-      ` : `<div class="empty-state"><strong>Nadie pendiente</strong>${isSupabaseConnected && !classRosters ? 'Este dato aparece cuando administración active la lista por plan.' : `Tus alumnos están al día con ${escapeHtml(monthLabel)}, o administración todavía no abrió los cobros del mes.`}</div>`}
+            </div>`;
+  const rest = pending.slice(5);
+  return `
+    <section class="section">
+      <div class="section-head"><div><h2>Pagos pendientes de ${escapeHtml(monthLabel)}</h2><p>${pending.length ? 'Recuérdales en persona. El pago lo registra recepción.' : 'Alumnos de tus clases que aún no pagan la mensualidad.'}</p></div></div>
+      ${pending.length ? `
+        <div class="teacher-pay-list">${pending.slice(0, 5).map(row).join('')}</div>
+        ${rest.length ? `<details class="more-rows"><summary>Ver ${rest.length === 1 ? 'a uno más' : `a los otros ${rest.length}`}</summary><div class="teacher-pay-list">${rest.map(row).join('')}</div></details>` : ''}
+      ` : `<p class="quiet-line">${isSupabaseConnected && !classRosters ? 'Este dato aparece cuando administración active la lista por plan.' : `Nadie pendiente: tus alumnos están al día, o administración todavía no abrió los cobros de ${escapeHtml(monthLabel)}.`}</p>`}
     </section>
   `;
 }
 
 function teacherVideosCard() {
   return `
-    <a class="journey-featured teacher-videos-card" href="../index.html#subir-video">
-      <span class="journey-icon">${icon('play')}</span>
-      <span><strong>Sube un video para tus alumnos</strong><small>Pasos de la clase para que repasen en casa. Se sube al catálogo de videos con tu cuenta de Google.</small></span>
-      <span aria-hidden="true">→</span>
+    <a class="stage-link" href="../index.html#subir-video">
+      <span><strong>Sube un video para tus alumnos</strong><small>Es lo que más abren en la app. Graba los pasos de la clase y se guarda en el catálogo.</small></span>
+      <span class="stage-link-go">${icon('play')}</span>
     </a>
   `;
 }
@@ -3966,41 +4073,38 @@ function renderTeacherHome() {
     `;
   }
   const own = teacherClasses();
-  const todayCount = own.filter((item) => item.weekday === TODAY.getDay()).length;
   const next = upcomingClasses(own)[0];
   const firstName = teacher?.firstName || 'Alex';
-  const missing = missingLists(own);
+  const hello = `${greeting()}, ${firstName}`;
   const nextIsToday = next && daysBetween(next.startsAt) === 0;
-  const when = next ? relativeStart(next) : '';
+  const count = next ? rosterFor(next.id).length : 0;
+  const stage = next
+    ? stageFrame({
+      hello,
+      variant: 'waves',
+      live: next.isOngoing,
+      main: stageClock(next, { verb: 'das clase', meta: `${count} alumno${count === 1 ? '' : 's'} en tu lista · ${next.room}` }),
+      actions: `
+        <button class="button button--red" type="button" data-take-attendance="${escapeHtml(next.id)}">${nextIsToday ? 'Pasar lista' : 'Ver alumnos'}</button>
+        <button class="button stage-ghost" type="button" data-go="agenda">Ver mi agenda</button>
+        ${PASSES_ENABLED ? '<button class="button stage-ghost" type="button" data-open-validate-pass>Validar pase individual</button>' : ''}`
+    })
+    : stageFrame({
+      hello,
+      variant: 'waves',
+      main: stageText({ when: 'Tu agenda está vacía', title: 'Todavía no tienes clases asignadas', text: 'Administración las asigna en «Completar datos». En cuanto lo hagan, aparecen aquí con tu lista de alumnos.' })
+    });
+  const rest = teacherCards(4, next?.id);
   return `
-    <section class="teacher-hero">
-      <p class="eyebrow">${escapeHtml(shortDayLabel(TODAY))} · ${todayCount ? `${todayCount} clase${todayCount === 1 ? '' : 's'} hoy` : 'sin clases hoy'}</p>
-      <h1>${escapeHtml(greeting())},<br/><span>${escapeHtml(firstName)}.</span></h1>
-      <div class="teacher-hero-foot">
-        ${next ? `
-          <p class="teacher-next"><span class="eyebrow">Tu próxima clase</span><strong>${escapeHtml(next.name)}</strong>${escapeHtml(nextIsToday ? 'Hoy' : longDate(next.startsAt))} · ${escapeHtml(next.time)} · ${escapeHtml(next.room)}${when ? ` · <b>${escapeHtml(when)}</b>` : ''}</p>
-          <div class="filter-row" style="margin-bottom:8px">
-            <button class="button button--red" type="button" data-take-attendance="${escapeHtml(next.id)}">${nextIsToday ? 'Pasar lista' : 'Ver alumnos'}</button>
-            ${PASSES_ENABLED ? '<button class="button button--light" type="button" data-open-validate-pass>Validar pase individual</button>' : ''}
-          </div>
-        ` : '<p>No tienes clases asignadas. Administración las asigna en «Completar datos».</p>'}
-      </div>
-    </section>
-    ${birthdayPromptCard()}
+    ${stage}
     ${feedbackReplyNotice()}
     ${analyticsNoticeCard()}
-    ${missing.length ? `
-      <section class="section">
-        <div class="section-head"><div><h2>Te falta pasar lista</h2><p>Clases de esta semana sin lista guardada. Puedes pasarla hasta dos semanas después.</p></div></div>
-        <div class="filter-row">
-          ${missing.map(({ item, date }) => `<button class="button button--light button--small" type="button" data-take-attendance="${escapeHtml(item.id)}" data-session-date="${escapeHtml(dayKey(date))}">${escapeHtml(sessionLabel(date))} · ${escapeHtml(item.name.replace(' Salsa y Bachata', ''))}</button>`).join('')}
-        </div>
-      </section>
-    ` : ''}
-    <section class="section"><div class="section-head"><div><h2>Tu semana</h2><p>Tus próximas clases.</p></div><button class="text-button" type="button" data-go="agenda">Ver agenda →</button></div>${teacherCards()}</section>
+    ${missingListsSection(missingLists(own))}
+    ${next && rest ? `<section class="section"><div class="section-head"><div><h2>Después de esa</h2><p>Lo que sigue en tu semana.</p></div><button class="text-button" type="button" data-go="agenda">Ver agenda →</button></div>${rest}</section>` : ''}
+    <section class="section">${teacherVideosCard()}</section>
+    ${homePromptCard()}
     ${own.length ? teacherPaymentsSection(own) : ''}
     ${MUSIC_ENABLED ? teacherMusicSection() : ''}
-    <div class="journey-actions" role="group" aria-label="Videos">${teacherVideosCard()}</div>
     ${feedbackCard()}
   `;
 }
@@ -4139,10 +4243,10 @@ function renderTeacherAttendance() {
     : [];
   const student = currentStudent();
   return `
-    <header class="page-heading">
+    <header class="page-heading page-heading--list">
       <div>
         <p class="eyebrow">Pasar lista</p>
-        <h1>¿Quién vino<br/>a bailar?</h1>
+        <h1>¿Quién vino <br/>a bailar?</h1>
         <p>${isSupabaseConnected ? `Marca a quien vino y guarda. ${activeRole === 'admin' ? 'El maestro' : 'Administración'} ve la misma lista.` : 'Marca a quien vino y guarda. En la demo se guarda solo en este navegador.'}</p>
       </div>
       ${PASSES_ENABLED ? `<div class="heading-actions">
@@ -4150,7 +4254,7 @@ function renderTeacherAttendance() {
       </div>` : ''}
     </header>
     <section class="split-grid">
-      <article class="surface-card">
+      <article class="surface-card list-card">
         <div class="attendance-pickers">
           <label class="field"><span>Clase</span>
             <select data-attendance-class aria-label="Clase">
@@ -4164,16 +4268,16 @@ function renderTeacherAttendance() {
         <div class="section-head"><div><h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(longDate(date))} · ${escapeHtml(item.time)} · ${escapeHtml(item.room)}</p></div><span class="tag ${taken ? '' : 'tag--red'}">${taken ? 'Lista guardada' : 'Sin lista'}</span></div>
         <form id="attendanceForm" data-class-id="${escapeHtml(item.id)}" data-session-date="${escapeHtml(dayKey(date))}">
           <div class="roster-actions-bar">
-            <p class="payment-meta" style="margin:0"><span data-roster-count>${marked.filter((id) => enrolledIds.includes(id)).length}</span> de ${enrolled.length} presente${enrolled.length === 1 ? '' : 's'}</p>
+            <p class="payment-meta" style="margin:0">Toca a quien vino.</p>
             <div class="roster-quick-actions">
               <button type="button" class="button button--light button--small" data-attendance-action="check-all" ${canSubmit ? '' : 'disabled'}>Marcar todos</button>
               <button type="button" class="button button--light button--small" data-attendance-action="clear-all" ${canSubmit ? '' : 'disabled'}>Desmarcar</button>
             </div>
           </div>
-          ${enrolled.length > 8 ? '<label class="field roster-search"><span>Buscar alumno</span><input type="search" data-roster-search placeholder="Escribe un nombre" autocomplete="off" /></label>' : ''}
+          ${enrolled.length > 8 ? '<label class="field roster-search"><span>Buscar alumno</span><input type="search" data-roster-search placeholder="Buscar alumno" autocomplete="off" /></label>' : ''}
           ${rosterMarkup(item.id, date)}
           ${historyOnly.length ? `<p class="modal-note">${historyOnly.length} alumno${historyOnly.length === 1 ? '' : 's'} con asistencia en esta fecha ya no está${historyOnly.length === 1 ? '' : 'n'} en la lista: ${escapeHtml(historyOnly.map((id) => studentById(id)?.name || id).join(', '))}. Su registro se conserva.</p>` : ''}
-          <div class="form-actions"><button class="button button--red" type="submit" ${canSubmit ? '' : 'disabled'}>${taken ? 'Guardar cambios' : 'Guardar lista'}</button></div>
+          <div class="form-actions roster-save"><p><b data-roster-count>${marked.filter((id) => enrolledIds.includes(id)).length}</b> de ${enrolled.length} ${enrolled.length === 1 ? 'vino' : 'vinieron'}</p><button class="button button--red" type="submit" ${canSubmit ? '' : 'disabled'}>${taken ? 'Guardar cambios' : 'Guardar lista'}</button></div>
         </form>
       </article>
       <aside class="surface-card">
@@ -4268,10 +4372,15 @@ function filteredAdminStudents(students = state.students, statusFilter = student
   });
 }
 
+// De golpe eran más de cien fichas por dibujar y por bajar con el dedo.
+const STUDENT_ROWS_STEP = 30;
+let studentRowsShown = STUDENT_ROWS_STEP;
+
 function studentRows(students = null) {
   const list = students !== null ? students : filteredAdminStudents();
   if (!list.length) return '<tr><td colspan="5"><div class="empty-state"><strong>Sin coincidencias</strong>Revisa el filtro o el término de búsqueda.</div></td></tr>';
-  return list.map((student) => {
+  const rest = list.length - studentRowsShown;
+  return list.slice(0, studentRowsShown).map((student) => {
     const studentSt = studentLifecycleStatus(student);
     let statusMarkup = '';
     if (studentSt === 'suspended') {
@@ -4303,7 +4412,7 @@ function studentRows(students = null) {
       <td data-label="Acción"><button class="table-action" type="button" data-student-detail="${escapeHtml(student.id)}" aria-label="Ver ficha de ${escapeHtml(student.name)}">Ver ficha</button></td>
     </tr>
   `;
-  }).join('');
+  }).join('') + (rest > 0 ? `<tr class="more-row"><td colspan="5"><button class="button button--light" type="button" data-more-students>Ver ${Math.min(rest, STUDENT_ROWS_STEP)} más <span class="payment-meta">de ${rest}</span></button></td></tr>` : '');
 }
 
 function renderAttendanceAlertCards(alerts) {
@@ -4359,24 +4468,64 @@ function renderAttendanceAlertCards(alerts) {
 }
 
 // Clases de la semana con cuántos alumnos activos tiene inscritos cada una.
-function hasAssignedTeachers() {
-  return classData.some((item) => item.teacherId || (item.teacher && item.teacher !== 'Staff In Motion'));
+function adminClassRows(classes) {
+  return `<div class="class-rows">${classes.map((item) => {
+    const count = rosterFor(item.id).length;
+    const teacher = item.teacherId || (item.teacher && item.teacher !== 'Staff In Motion') ? item.teacher : 'Maestro por asignar';
+    return `
+    <button class="class-row" type="button" data-class-roster="${escapeHtml(item.id)}" aria-label="Ver los ${count} alumnos de ${escapeHtml(item.name)}, ${escapeHtml(item.fullDateLabel)} a las ${escapeHtml(item.time)}">
+      <span class="class-row-when"><b>${escapeHtml(item.day)}</b>${escapeHtml(item.time)}</span>
+      <span class="class-row-what"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(teacher)}</small></span>
+      <span class="class-row-count"><b>${count}</b>alumno${count === 1 ? '' : 's'}</span>
+    </button>`;
+  }).join('')}</div>`;
 }
 
-function adminClassRows() {
-  const showTeacher = hasAssignedTeachers();
-  const classes = [...classData].sort((a, b) => (((a.weekday + 6) % 7) - ((b.weekday + 6) % 7)) || (timeValue(a.time) - timeValue(b.time)));
-  return classes.map((item) => {
-    const count = rosterFor(item.id).length;
-    const teacher = item.teacherId || (item.teacher && item.teacher !== 'Staff In Motion') ? item.teacher : 'Por asignar';
-    return `
-    <tr>
-      <td data-label="Clase"><div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(WEEKDAY_SHORT[item.weekday])}</span><span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.time)}</small></span></div></td>
-      ${showTeacher ? `<td data-label="Maestro">${escapeHtml(teacher)}</td>` : ''}
-      <td data-label="Inscritos"><strong>${escapeHtml(count)}</strong></td>
-      <td data-label="Acción"><button class="table-action" type="button" data-class-roster="${escapeHtml(item.id)}" ${count ? '' : 'disabled'} aria-label="Ver alumnos de ${escapeHtml(item.name)}, ${escapeHtml(WEEKDAY_SHORT[item.weekday])}">Ver alumnos</button></td>
-    </tr>`;
-  }).join('');
+function activeStudents() {
+  return state.students.filter((item) => studentLifecycleStatus(item) === 'active');
+}
+
+// Lo que espera a administración, con lo más urgente arriba. Cada fila lleva a donde se resuelve.
+function adminTasks() {
+  const month = monthName(TODAY);
+  const connected = isSupabaseConnected && !DEMO_MODE;
+  const news = Number(feedbackCounts?.nuevo) || 0;
+  const toOpen = connected ? studentsWithoutMonth(monthKey(TODAY)).length : 0;
+  const withoutPlan = activeStudents().filter((item) => !item.plan).length;
+  const neverIn = accessPeople().filter((person) => person.hasLogin && !person.entered).length;
+  const lists = CLASS_LIST_ENABLED ? missingLists(scheduledClasses()).length : 0;
+  return todoRows([
+    news && { count: news, title: news === 1 ? 'Comentario nuevo' : 'Comentarios nuevos', detail: 'Lee y responde desde la bandeja', attrs: 'data-go="comentarios"' },
+    toOpen && { count: toOpen, title: toOpen === 1 ? `Alumno sin mensualidad de ${month}` : `Alumnos sin mensualidad de ${month}`, detail: 'Abre los cobros del mes en Pagos', attrs: 'data-go="pagos"' },
+    withoutPlan && { count: withoutPlan, title: withoutPlan === 1 ? 'Alumno sin plan' : 'Alumnos sin plan', detail: 'Asígnalo para abrir su mensualidad y sus clases', attrs: 'data-go="datos"' },
+    neverIn && { count: neverIn, title: neverIn === 1 ? 'Persona que nunca ha entrado' : 'Personas que nunca han entrado', detail: 'Mándales su acceso por WhatsApp', attrs: 'data-go="accesos"' },
+    lists && { count: lists, title: lists === 1 ? 'Lista sin pasar esta semana' : 'Listas sin pasar esta semana', detail: 'Clases que ya terminaron y no tienen asistencia', attrs: 'data-go="asistencia"' }
+  ]);
+}
+
+function adminStage(next) {
+  const students = activeStudents();
+  const people = accessPeople().filter((person) => person.role === 'student');
+  const stats = [
+    { value: students.length, label: 'alumnos activos', go: 'alumnos' },
+    { value: students.filter((item) => item.plan).length, label: 'con plan cargado', go: 'datos' },
+    people.length ? { value: people.filter((person) => person.entered).length, label: 'ya usan la app', go: 'accesos' } : null
+  ].filter(Boolean);
+  const count = next ? rosterFor(next.id).length : 0;
+  const teacher = next && (next.teacherId || (next.teacher && next.teacher !== 'Staff In Motion')) ? next.teacher : 'Maestro por asignar';
+  const firstName = isSupabaseConnected ? authenticatedProfile?.first_name : 'Majo';
+  return stageFrame({
+    hello: firstName ? `${greeting()}, ${firstName}` : greeting(),
+    variant: 'waves',
+    live: Boolean(next?.isOngoing),
+    main: next
+      ? stageClock(next, { verb: 'hay clase', meta: `${teacher} · ${count} alumno${count === 1 ? '' : 's'} en la lista` })
+      : stageText({ when: 'La academia, en orden', title: 'No hay clases en el horario', text: 'Cuando el horario tenga clases, aquí verás la que sigue.' }),
+    actions: `
+        <button class="button button--red" type="button" data-open-payment>Registrar pago</button>
+        <button class="button stage-ghost" type="button" data-open-student>Nuevo alumno</button>
+        <div class="stage-stats">${stats.map((item) => `<button type="button" data-go="${item.go}"><b>${escapeHtml(item.value)}</b>${escapeHtml(item.label)}</button>`).join('')}</div>`
+  });
 }
 
 function openClassRosterModal(classId) {
@@ -4399,31 +4548,18 @@ function openClassRosterModal(classId) {
 
 function renderAdminHome() {
   const due = pendingPayments();
-  const withPlan = state.students.filter((item) => item.plan).length;
-  const withoutPlan = state.students.length - withPlan;
   const attendanceAlerts = ATTENDANCE_ENABLED ? detectConsecutiveAbsences() : [];
+  const week = upcomingClasses(scheduledClasses());
+  const tasks = adminTasks();
+  const notice = analyticsNoticeCard();
   return `
-    <section class="admin-intro">
-      <div><p class="eyebrow">Administración · ${escapeHtml(shortDayLabel(TODAY))}</p><h1>La academia,<br/>en orden.</h1></div>
-      <div class="admin-intro-meta"><div><strong>${escapeHtml(state.students.length)}</strong><span>alumnos registrados</span></div><div><strong>${escapeHtml(withPlan)}</strong><span>con plan cargado</span></div></div>
-    </section>
-    ${birthdayPromptCard()}
-    ${analyticsNoticeCard()}
-    ${monthOpenNotice()}
-    ${adminFeedbackNotice()}
-    ${withoutPlan > 0 ? `
+    ${adminStage(week[0])}
+    ${notice}
+    ${tasks || !due.length ? `
     <section class="section">
-      <article class="surface-card admin-notice">
-        <p class="eyebrow">Pendiente</p>
-        <h2>${withoutPlan === 1 ? 'Falta el plan de 1 alumno' : `Faltan los planes de ${escapeHtml(withoutPlan)} alumnos`}</h2>
-        <p class="payment-meta">Mientras un alumno no tenga su plan cargado no se puede registrar su pago en la app ni elegir sus clases. Puedes cargarlos aquí mismo, alumno por alumno.</p>
-        <div class="form-actions"><button class="button button--red button--small" type="button" data-go="datos">Completar datos</button></div>
-      </article>
+      <div class="section-head"><div><h2>${tasks ? 'Por hacer' : 'Todo al día'}</h2><p>${tasks ? 'Toca una fila para resolverla.' : 'No hay pagos, planes ni listas pendientes.'}</p></div></div>
+      ${tasks}
     </section>` : ''}
-    <section class="section">
-      <div class="section-head"><div><h2>Acciones rápidas</h2><p>Lo que más se usa en recepción.</p></div></div>
-      <div class="filter-row" role="group" aria-label="Acciones administrativas"><button class="button button--red" type="button" data-open-payment>+ Registrar pago</button><button class="button button--light" type="button" data-open-student>+ Nuevo alumno</button>${ATTENDANCE_ENABLED ? '<button class="button button--light" type="button" data-go="asistencia">Revisar asistencia</button>' : ''}</div>
-    </section>
     ${ATTENDANCE_ENABLED ? `
     <section class="section">
       <div class="section-head">
@@ -4434,16 +4570,212 @@ function renderAdminHome() {
       </div>
       ${renderAttendanceAlertCards(attendanceAlerts)}
     </section>` : ''}
+    ${due.length ? `
+    <section class="section">
+      <div class="section-head"><div><h2>Pagos por resolver</h2><p>${due.length > 5 ? `Los primeros 5 de ${due.length}.` : `${due.length === 1 ? '1 registro necesita' : `${due.length} registros necesitan`} seguimiento.`}</p></div><button class="text-button" type="button" data-go="pagos">Ver todos →</button></div>
+      <div class="table-wrap table-wrap--stack table-wrap--payments"><table class="data-table"><thead><tr><th scope="col">Alumno</th><th scope="col">Mes</th><th scope="col">Monto</th><th scope="col">Método</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody>${adminPaymentRows(due.slice(0, 5))}</tbody></table></div>
+    </section>` : ''}
     ${adminBirthdaysSection()}
     <section class="section">
-      <div class="section-head"><div><h2>Pagos por resolver</h2><p>${due.length === 1 ? '1 registro necesita' : `${due.length} registros necesitan`} seguimiento.</p></div><button class="text-button" type="button" data-go="pagos">Ver todos →</button></div>
-      <div class="table-wrap table-wrap--stack"><table class="data-table"><thead><tr><th scope="col">Alumno</th><th scope="col">Mes</th><th scope="col">Monto</th><th scope="col">Método</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody>${adminPaymentRows(due, { title: 'Nada por resolver', detail: DEMO_MODE ? 'No hay mensualidades pendientes ni en mora en los datos demo.' : 'No hay mensualidades pendientes ni en mora.' })}</tbody></table></div>
+      <div class="section-head"><div><h2>Clases de la semana</h2><p>Toca una clase para ver a sus alumnos.</p></div></div>
+      ${adminClassRows(week.slice(0, 4))}
+      ${week.length > 4 ? `<details class="more-rows"><summary>Ver las otras ${week.length - 4}</summary>${adminClassRows(week.slice(4))}</details>` : ''}
+    </section>
+    ${notice ? '' : birthdayPromptCard()}
+  `;
+}
+
+// ---- Accesos: quién ya entró a la app y a quién falta invitar ----
+const ACCESS_IDLE_DAYS = 30;
+let accessFilter = 'never';
+let accessOpenLevel = null;
+
+// Una fila por persona con cuenta de alumno o de maestro; la base solo dice cuándo entró.
+function accessPeople() {
+  if (!accessOverview) return [];
+  const students = new Map(activeStudents().filter((item) => item.profileId).map((item) => [item.profileId, item]));
+  const staff = new Map(staffProfiles.map((item) => [item.id, item]));
+  return accessOverview.map((row) => {
+    const person = row.role === 'student' ? students.get(row.profileId) : staff.get(row.profileId);
+    if (!person || row.role === 'admin') return null;
+    const seen = row.lastSeenAt ? new Date(row.lastSeenAt) : null;
+    return {
+      ...row,
+      name: person.name,
+      firstName: person.name.trim().split(/\s+/)[0],
+      phone: person.phone || '',
+      level: row.role === 'student' ? (person.level || 'Sin nivel') : 'Maestros',
+      entered: Boolean(seen),
+      idleDays: seen ? Math.max(0, -daysBetween(seen)) : null
+    };
+  }).filter(Boolean);
+}
+
+function accessGroup(person) {
+  if (!person.hasLogin) return 'none';
+  if (!person.entered) return 'never';
+  return person.idleDays > ACCESS_IDLE_DAYS ? 'idle' : 'using';
+}
+
+function accessPersonDetail(person) {
+  const invited = person.lastInvitedAt ? ` · Invitación enviada el ${shortDate(new Date(person.lastInvitedAt))}` : '';
+  if (!person.hasLogin) return 'Todavía no tiene cuenta';
+  if (!person.entered) return `Nunca ha entrado${invited}`;
+  const when = person.idleDays === 0 ? 'Entró hoy' : person.idleDays === 1 ? 'Entró ayer' : `Entró hace ${person.idleDays} días`;
+  return `${when}${invited}`;
+}
+
+function accessPersonRow(person) {
+  const canInvite = person.hasLogin && normalizePhoneNumber(person.phone);
+  return `
+    <div class="access-row" data-access-row="${escapeHtml(person.profileId)}">
+      <span class="access-name"><strong>${escapeHtml(person.name)}</strong><small>${escapeHtml(accessPersonDetail(person))}</small></span>
+      ${canInvite
+        ? `<button class="table-action ${person.lastInvitedAt ? '' : 'is-strong'}" type="button" data-access-invite="${escapeHtml(person.profileId)}" aria-label="${person.entered ? 'Escribir' : 'Invitar'} a ${escapeHtml(person.name)} por WhatsApp">${person.entered ? 'Escribirle' : (person.lastInvitedAt ? 'Invitar otra vez' : 'Invitar')}</button>`
+        : `<small class="access-none">${person.hasLogin ? 'Sin teléfono' : 'Sin cuenta'}</small>`}
+    </div>`;
+}
+
+function renderAdminAccess() {
+  if (!accessOverview) {
+    return `
+      <header class="page-heading"><div><p class="eyebrow">Accesos</p><h1>Quién ya<br/>entró.</h1></div></header>
+      <div class="empty-state"><strong>${isSupabaseConnected ? 'Falta un paso en la base de datos' : 'Disponible con datos reales'}</strong>${isSupabaseConnected ? 'Esta pantalla se enciende al ejecutar la migración 021 en Supabase.' : 'En la demo no hay cuentas que invitar.'}</div>`;
+  }
+  const people = accessPeople();
+  const students = people.filter((person) => person.role === 'student');
+  const entered = students.filter((person) => person.entered).length;
+  const counts = people.reduce((acc, person) => { const key = accessGroup(person); acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+  const filters = [['never', 'Nunca entraron'], ['idle', 'Dejaron de entrar'], ['using', 'La usan'], ['none', 'Sin cuenta']].filter(([key]) => counts[key] || key === 'never');
+  if (!filters.some(([key]) => key === accessFilter)) accessFilter = 'never';
+  const hints = {
+    never: 'Abre un nivel e invita a cada quien: el mensaje de WhatsApp sale listo, con su contraseña nueva.',
+    idle: `Llevan más de ${ACCESS_IDLE_DAYS} días sin abrir la app. Escríbeles que ya hay videos de su nivel.`,
+    using: `Entraron en los últimos ${ACCESS_IDLE_DAYS} días.`,
+    none: 'Se agregaron como alumnos, pero nadie les ha creado su cuenta para entrar.'
+  };
+  const levels = [...new Set(people.map((person) => person.level))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  const groups = levels.map((level) => {
+    const all = people.filter((person) => person.level === level);
+    return { level, total: all.length, entered: all.filter((person) => person.entered).length, rows: all.filter((person) => accessGroup(person) === accessFilter).sort((a, b) => a.name.localeCompare(b.name, 'es')) };
+  }).filter((group) => group.rows.length);
+  const share = students.length ? Math.round((entered / students.length) * 100) : 0;
+  return `
+    <section class="stage stage--waves stage--number">
+      <h1 class="stage-hello">Accesos a la app</h1>
+      <div class="stage-main">
+        <p class="stage-time">${entered}<small>de ${students.length}</small></p>
+        <h2 class="stage-class">alumnos ya entraron</h2>
+        <progress class="stage-progress" value="${entered}" max="${Math.max(1, students.length)}" aria-label="Alumnos que ya entraron">${share}%</progress>
+      </div>
     </section>
     <section class="section">
-      <div class="section-head"><div><h2>Clases de la semana</h2><p>Cuántos alumnos tiene inscritos cada clase.${hasAssignedTeachers() ? '' : ' Los maestros de cada clase están por asignar.'}</p></div></div>
-      <div class="table-wrap table-wrap--stack table-wrap--classes"><table class="data-table"><thead><tr><th scope="col">Clase</th>${hasAssignedTeachers() ? '<th scope="col">Maestro</th>' : ''}<th scope="col">Inscritos</th><th scope="col">Acción</th></tr></thead><tbody>${adminClassRows()}</tbody></table></div>
-    </section>
-  `;
+      <div class="filter-row" role="group" aria-label="Ver personas">${filters.map(([key, label]) => `<button class="filter-chip ${accessFilter === key ? 'is-active' : ''}" type="button" aria-pressed="${accessFilter === key}" data-access-filter="${key}">${label} (${counts[key] || 0})</button>`).join('')}</div>
+      <p class="quiet-line">${escapeHtml(hints[accessFilter])}</p>
+      ${groups.length ? groups.map((group) => `
+      <details class="access-group" data-access-level="${escapeHtml(group.level)}" ${accessOpenLevel === group.level || groups.length === 1 ? 'open' : ''}>
+        <summary><span><strong>${escapeHtml(group.level)}</strong><small>${group.entered} de ${group.total} ya entraron</small></span><b>${group.rows.length}</b></summary>
+        ${group.rows.map(accessPersonRow).join('')}
+      </details>`).join('') : '<div class="empty-state"><strong>Nadie en esta lista</strong>¡Buen trabajo!</div>'}
+    </section>`;
+}
+
+// Las cuentas que entran con correo no traen loginPhone: el teléfono de su ficha no les sirve.
+function accessLoginPhone(person) {
+  if (person.hasLogin && !person.loginPhone) return '';
+  const digits = String(person.loginPhone || person.phone).replace(/\D/g, '').slice(-8);
+  return digits.length === 8 ? digits : '';
+}
+
+function accessMessage(person, password = '') {
+  const phone = accessLoginPhone(person);
+  const link = `${APP_PUBLIC_URL}${phone ? `#tel=${phone}` : ''}`;
+  const shown = `${phone.slice(0, 4)}-${phone.slice(4)}`;
+  const forTeacher = person.role === 'teacher';
+  if (person.entered) {
+    return `Hola, ${person.firstName} 👋 ${forTeacher ? 'En la app de In Motion ya puedes pasar lista y ver a tus alumnos de cada clase.' : 'En la app de In Motion hay videos de los pasos de tu nivel para que practiques en casa.'}\n\nEntra aquí: ${link}\n\nSi no recuerdas tu contraseña, respóndeme y te doy una nueva.`;
+  }
+  const intro = forTeacher
+    ? 'Ya tienes tu app de In Motion: tu agenda, tus alumnos de cada clase y la lista de asistencia.'
+    : 'Ya tienes tu app de In Motion: tus clases y videos de los pasos de tu nivel para practicar en casa.';
+  return `Hola, ${person.firstName} 👋 ${intro}\n\nEntra aquí: ${link}\n${phone ? `Tu usuario es tu teléfono: ${shown}` : 'Tu usuario es tu correo, el que le diste a la academia.'}\n${password ? `Tu contraseña temporal: ${password}\n\nAl entrar te pide crear la tuya.` : 'Tu contraseña es la que te enviamos antes. Si no la tienes, respóndeme y te doy una nueva.'}`;
+}
+
+// La fila que sigue en el mismo grupo: así se invita a todo un nivel sin volver a la lista.
+function nextToInvite(person) {
+  const group = accessGroup(person);
+  const list = accessPeople()
+    .filter((item) => item.level === person.level && accessGroup(item) === group && !item.lastInvitedAt && normalizePhoneNumber(item.phone))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  return list.find((item) => item.profileId !== person.profileId && item.name.localeCompare(person.name, 'es') >= 0)
+    || list.find((item) => item.profileId !== person.profileId) || null;
+}
+
+function openAccessInvite(profileId, { password = '', ready = false } = {}) {
+  const person = accessPeople().find((item) => item.profileId === profileId);
+  if (!person) return;
+  accessOpenLevel = person.level;
+  const showMessage = ready || person.entered;
+  const message = showMessage ? accessMessage(person, password) : '';
+  openModal({
+    title: `${person.entered ? 'Escribir' : 'Invitar'} a ${person.firstName}`,
+    eyebrow: `${person.level} · WhatsApp`,
+    body: showMessage ? `
+      <div class="whatsapp-preview-card">
+        <p class="eyebrow">Mensaje para ${escapeHtml(person.name)}</p>
+        <p class="whatsapp-preview-text">${escapeHtml(message)}</p>
+      </div>
+      <p class="modal-note">WhatsApp se abre con este mensaje escrito. Solo falta que lo envíes.</p>
+      <div class="form-actions" id="accessInviteActions">
+        <button class="button button--light" type="button" data-close-modal>Cerrar</button>
+        <a class="button button--red" href="${escapeHtml(buildWhatsAppUrl(person.phone, message))}" target="_blank" rel="noopener noreferrer" data-access-sent="${escapeHtml(person.profileId)}">Abrir WhatsApp</a>
+      </div>` : `
+      <p class="modal-note">${escapeHtml(person.name)} nunca ha entrado a la app. Se crea una contraseña temporal y sale escrita en el mensaje; al entrar, la app le pide poner la suya. Si ya le habían dado otra, esa deja de funcionar.</p>
+      <p class="payment-meta" id="accessInviteMessage" role="alert"></p>
+      <div class="form-actions">
+        <button class="button button--light" type="button" data-access-remind="${escapeHtml(person.profileId)}">Solo recordarle</button>
+        <button class="button button--red" type="button" data-access-prepare="${escapeHtml(person.profileId)}">Crear contraseña y mensaje</button>
+      </div>`
+  });
+}
+
+async function prepareAccessInvite(button) {
+  const profileId = button.dataset.accessPrepare;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Preparando…';
+  try {
+    const password = await resetPasswordForProfile(profileId);
+    track('password_reset_by_admin');
+    openAccessInvite(profileId, { password, ready: true });
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = label;
+    const message = elements.modalBody.querySelector('#accessInviteMessage');
+    if (message) message.textContent = friendlyError(err);
+  }
+}
+
+// El enlace abre WhatsApp por su cuenta; aquí solo se anota la invitación y se ofrece la que sigue.
+function noteAccessInvite(profileId) {
+  const person = accessPeople().find((item) => item.profileId === profileId);
+  if (!person) return;
+  const next = nextToInvite(person);
+  track('access_invite_sent', { kind: person.entered ? 'recordatorio' : 'primera', to_role: person.role });
+  const row = accessOverview.find((item) => item.profileId === profileId);
+  if (row) {
+    row.lastInvitedAt = new Date().toISOString();
+    row.inviteCount = (row.inviteCount || 0) + 1;
+  }
+  logAccessInvite(profileId).catch(() => showToast('No se anotó la invitación', 'El mensaje sí se abrió en WhatsApp. Revisa tu conexión.'));
+  renderApp({ keepScroll: true });
+  const actions = elements.modalBody.querySelector('#accessInviteActions');
+  if (actions) {
+    actions.previousElementSibling.textContent = `Anotado: ${person.firstName} ya tiene su mensaje. ${next ? `Sigue ${next.name}, de ${next.level}.` : 'No queda nadie más por invitar en este grupo.'}`;
+    actions.innerHTML = `
+        <button class="button button--light" type="button" data-close-modal>${next ? 'Terminar' : 'Listo'}</button>
+        ${next ? `<button class="button button--red" type="button" data-access-invite="${escapeHtml(next.profileId)}">Seguir con ${escapeHtml(next.firstName)}</button>` : ''}`;
+  }
 }
 
 function renderAdminStudents() {
@@ -4484,7 +4816,7 @@ function renderAdminStudents() {
       <span class="tag" id="studentCountTag">${escapeHtml(state.students.length)} registros totales</span>
     </div>
     <p class="payment-meta" id="studentSearchStatus" role="status">${escapeHtml(filterCountText)}</p>
-    <div class="table-wrap table-wrap--stack">
+    <div class="table-wrap table-wrap--stack table-wrap--people">
       <table class="data-table">
         <thead>
           <tr>
@@ -4668,6 +5000,10 @@ function academyDataRow(student) {
   `;
 }
 
+// De 20 en 20: con todos los alumnos a la vez, en el teléfono eran más de 30 pantallas.
+const ACADEMY_DATA_STEP = 20;
+let academyDataShown = ACADEMY_DATA_STEP;
+
 function academyDataRows() {
   const list = academyDataList();
   if (!list.length) {
@@ -4675,7 +5011,11 @@ function academyDataRows() {
       ? '<tr><td colspan="5"><div class="empty-state"><strong>Todos tienen plan</strong>No queda ningún alumno activo sin plan. Mira «Todos» para cambiar otro dato.</div></td></tr>'
       : '<tr><td colspan="5"><div class="empty-state"><strong>Sin coincidencias</strong>Revisa el filtro o el nombre que buscaste.</div></td></tr>';
   }
-  return list.map(academyDataRow).join('');
+  // Una fila con cambios sin guardar nunca queda escondida: «Guardar todo» también la guarda.
+  const shown = list.reduce((last, student, index) => (academyDataDrafts.has(student.id) ? Math.max(last, index + 1) : last), academyDataShown);
+  const rest = list.length - shown;
+  return list.slice(0, shown).map(academyDataRow).join('')
+    + (rest > 0 ? `<tr class="more-row"><td colspan="5"><button class="button button--light" type="button" data-dd-more>Ver ${Math.min(rest, ACADEMY_DATA_STEP)} más <span class="payment-meta">de ${rest}</span></button></td></tr>` : '');
 }
 
 function academyDataSuggestable() {
@@ -5394,7 +5734,7 @@ function renderAdminPayments() {
       <article class="surface-card"><p class="eyebrow">Pendiente / mora</p><p class="payment-amount">Q ${escapeHtml(formatAmount(due))}</p><p class="payment-meta">Saldo de las mensualidades sin pagar completas (descuenta los abonos).</p></article>
     </section>
     <div class="filter-row" id="paymentFilters" role="group" aria-label="Filtrar pagos por estado"><button class="filter-chip is-active" type="button" aria-pressed="true" data-payment-filter="all">Todos</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="Pagado">Pagados</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="Pendiente">Pendientes</button><button class="filter-chip" type="button" aria-pressed="false" data-payment-filter="En mora">En mora</button></div>
-    <div class="table-wrap table-wrap--stack"><table class="data-table"><thead><tr><th scope="col">Alumno</th><th scope="col">Mes</th><th scope="col">Monto</th><th scope="col">Método</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody id="paymentTableBody">${adminPaymentRows()}</tbody></table></div>
+    <div class="table-wrap table-wrap--stack table-wrap--payments"><table class="data-table"><thead><tr><th scope="col">Alumno</th><th scope="col">Mes</th><th scope="col">Monto</th><th scope="col">Método</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead><tbody id="paymentTableBody">${adminPaymentRows()}</tbody></table></div>
     ${extraPaymentsSection()}
     `}
   `;
@@ -6117,7 +6457,7 @@ function renderAdminAttendance() {
     </header>
     <div class="table-wrap table-wrap--stack table-wrap--classes"><table class="data-table"><thead><tr><th scope="col">Clase</th><th scope="col">Fecha y hora</th><th scope="col">Maestro</th><th scope="col">Asistencia</th><th scope="col">Acción</th></tr></thead><tbody>${rows.map((row) => `<tr>
       <td data-label="Clase"><strong>${escapeHtml(row.item.name)}</strong></td>
-      <td data-label="Fecha">${escapeHtml(sessionLabel(row.date))} · ${escapeHtml(row.item.time)}</td>
+      <td data-label="Fecha"><span><span class="nowrap">${escapeHtml(sessionLabel(row.date))}</span> · <span class="nowrap">${escapeHtml(row.item.time)}</span></span></td>
       <td data-label="Maestro">${escapeHtml(row.item.teacherId || DEMO_MODE ? row.item.teacher : 'Por asignar')}</td>
       <td data-label="Asistencia">${row.taken
         ? `<span class="status-pill is-paid">${row.marked} de ${row.inList}</span>`
@@ -6389,24 +6729,25 @@ function childCardMarkup(child) {
   const next = nextClassForStudent(child.id);
   const last = lastAttendanceFor(child.id);
   const payment = monthlyPaymentFor(child.id);
+  const plan = planForStudent(child.id);
   const paid = payment?.status === 'Pagado';
+  const withoutPlan = !payment && plan.noPlan;
+  const level = child.level && child.level !== 'Sin nivel' ? ` · ${child.level}` : '';
   return `
-    <article class="surface-card">
+    <article class="surface-card child-card">
       <div class="person-cell">
-        <span class="avatar">${escapeHtml(initials(child.name))}</span>
-        <span><strong>${escapeHtml(child.name)}</strong><small>${escapeHtml(child.id)} · ${escapeHtml(child.level)}</small></span>
+        <span class="avatar" aria-hidden="true">${escapeHtml(initials(child.name))}</span>
+        <span><strong>${escapeHtml(child.name)}</strong><small>${escapeHtml(child.id)}${escapeHtml(level)}</small></span>
       </div>
-      <p class="eyebrow" style="margin-top:22px">Próxima clase</p>
-      ${next
-        ? `<h3>${escapeHtml(next.name)}</h3><p class="payment-meta">${escapeHtml(next.day)} · ${escapeHtml(next.time)} · ${escapeHtml(next.room)}<br/>${escapeHtml(next.teacher)}</p>`
-        : '<p class="payment-meta">Sin clases asignadas en esta demostración.</p>'}
-      <p class="eyebrow" style="margin-top:20px">Última asistencia</p>
-      <p class="payment-meta">${last ? `${escapeHtml(last.label)} · ${escapeHtml(last.className)}` : 'Sin registros todavía.'}</p>
-      <p class="eyebrow" style="margin-top:20px">Mensualidad · ${escapeHtml(monthName(TODAY))}</p>
-      <h3>${payment ? escapeHtml(`Q ${formatAmount(shownMonthAmount(payment))}`) : escapeHtml(priceText(planForStudent(child.id).price))} <span class="status-pill ${paid ? 'is-paid' : (paymentStatus(payment) === 'En mora' ? 'is-mora' : 'is-due')}">${escapeHtml(paymentStatus(payment))}</span></h3>
-      <p class="payment-meta">${escapeHtml(planForStudent(child.id).planName)}${planReviewTag(planForStudent(child.id))}${payment ? '' : ' · cuota del plan, sin registro este mes'}</p>
+      <dl class="child-facts">
+        <div><dt>Próxima clase</dt><dd>${next ? `<strong>${escapeHtml(next.name)}</strong>${escapeHtml(next.day)} · ${escapeHtml(next.time)} · ${escapeHtml(next.teacher)}` : 'Todavía no tiene clases asignadas. Recepción las agrega con su plan.'}</dd></div>
+        <div><dt>Mensualidad de ${escapeHtml(monthName(TODAY))}</dt><dd>${withoutPlan
+          ? 'Recepción está completando su plan. No tienes que hacer nada.'
+          : `<strong>${payment ? escapeHtml(`Q ${formatAmount(shownMonthAmount(payment))}`) : escapeHtml(priceText(plan.price))} <span class="status-pill ${paid ? 'is-paid' : (paymentStatus(payment) === 'En mora' ? 'is-mora' : 'is-due')}">${escapeHtml(paymentStatus(payment))}</span></strong>${escapeHtml(plan.noPlan ? 'Plan por confirmar en recepción' : plan.planName)}${payment ? '' : ' · todavía no se ha abierto el mes'}`}</dd></div>
+        ${last ? `<div><dt>Última asistencia</dt><dd>${escapeHtml(last.label)} · ${escapeHtml(last.className)}</dd></div>` : ''}
+      </dl>
       <div class="form-actions">
-        <button class="button button--light button--small" type="button" data-child-payment="${escapeHtml(child.id)}" aria-label="Ver mensualidad de ${escapeHtml(child.name)}">Ver mensualidad</button>
+        ${withoutPlan ? '' : `<button class="button button--light button--small" type="button" data-child-payment="${escapeHtml(child.id)}" aria-label="Ver mensualidad de ${escapeHtml(child.name)}">Ver mensualidad</button>`}
         <button class="button button--small" type="button" data-child-carnet="${escapeHtml(child.id)}" aria-label="Ver carné de ${escapeHtml(child.name)}">Ver carné</button>
       </div>
     </article>
@@ -6459,25 +6800,42 @@ function renderGuardianHome() {
   }
   const children = childrenOf(guardian);
   const firstName = guardian?.firstName || (guardian?.name ? guardian.name.split(' ')[0] : 'Encargado');
+  // De todos los hijos, el que baila primero.
+  const upcoming = children
+    .map((child) => ({ child, next: nextClassForStudent(child.id) }))
+    .filter((entry) => entry.next)
+    .sort((a, b) => a.next.startsAt - b.next.startsAt)[0];
+  const hello = `${greeting()}, ${firstName}`;
+  const stage = upcoming
+    ? stageFrame({
+      hello,
+      live: upcoming.next.isOngoing,
+      main: stageClock(upcoming.next, { verb: `baila ${upcoming.child.name.split(' ')[0]}`, meta: `${upcoming.child.name.split(' ')[0]} · ${upcoming.next.teacher} · ${upcoming.next.room}` }),
+      actions: `
+        <button class="button button--red" type="button" data-child-carnet="${escapeHtml(upcoming.child.id)}" aria-label="Ver carné de ${escapeHtml(upcoming.child.name)}">Ver carné</button>
+        <button class="button stage-ghost" type="button" data-class-detail="${escapeHtml(upcoming.next.id)}" data-context-date="${escapeHtml(dayKey(upcoming.next.date))}">Ver detalles</button>`
+    })
+    : stageFrame({
+      hello,
+      main: stageText({
+        when: '¡Bailando se vive mejor!',
+        title: children.length ? 'Su próxima clase aparecerá aquí' : 'Todavía no hay alumnos a tu cargo',
+        text: children.length ? 'Recepción está completando su horario.' : 'Pide en recepción que vinculen a tus hijos con tu cuenta.'
+      }),
+      actions: children.length ? '<button class="button button--red" type="button" data-go="carnet">Ver carnés</button>' : ''
+    });
   return `
-    <header class="page-heading">
-      <div>
-        <p class="eyebrow">${escapeHtml(shortDayLabel(TODAY))}</p>
-        <h1>${escapeHtml(greeting())},<br/><span>${escapeHtml(firstName)}.</span></h1>
-        <p>${children.length === 1 ? 'Seguimiento de tu hijo' : 'Seguimiento de tus hijos'} en la academia. Esta vista es de solo consulta.</p>
-      </div>
-      <button class="button" type="button" data-go="carnet">Ver carnés</button>
-    </header>
-    ${birthdayPromptCard()}
+    ${stage}
     ${feedbackReplyNotice()}
     ${analyticsNoticeCard()}
-    <section class="section">
-      <div class="section-head"><div><h2>A tu cargo</h2><p>Próxima clase, última asistencia y mensualidad del mes.</p></div><span class="tag">${children.length} alumno${children.length === 1 ? '' : 's'}</span></div>
+    ${children.length || guardian ? `<section class="section">
+      <div class="section-head"><div><h2>A tu cargo</h2><p>Clase, mensualidad y carné. Esta vista es de solo consulta.</p></div></div>
       <div class="cards-grid">
-        ${children.length ? children.map(childCardMarkup).join('') : '<div class="empty-state"><strong>Sin alumnos a cargo</strong>No hay alumnos vinculados a tu cuenta de encargado.</div>'}
+        ${children.map(childCardMarkup).join('')}
         ${guardian ? consentCardMarkup(guardian) : ''}
       </div>
-    </section>
+    </section>` : ''}
+    ${homePromptCard()}
     ${feedbackCard()}
   `;
 }
@@ -7511,6 +7869,7 @@ const renderers = {
   'admin:pagos': renderAdminPayments,
   'admin:conciliar': renderAdminReconcile,
   'admin:datos': renderAdminAcademyData,
+  'admin:accesos': renderAdminAccess,
   'admin:comentarios': renderAdminFeedback,
   'admin:encuesta': renderAdminSurvey,
   'admin:analitica': renderAdminAnalytics,
@@ -8793,10 +9152,10 @@ function birthdayLabel(value) {
 }
 
 function birthdayPromptCard() {
-  if (!isSupabaseConnected || studentPreviewId || !authenticatedProfile || authenticatedProfile.birth_date) return '';
+  if (!isSupabaseConnected || studentPreviewId || !authenticatedProfile || authenticatedProfile.birth_date || promptPostponed('cumple')) return '';
   return `
     <section class="section birthday-prompt-section">
-      <article class="surface-card birthday-prompt">
+      <article class="surface-card birthday-prompt prompt-card">
         <p class="eyebrow">Tu cumpleaños</p>
         <h2>¿Cuándo cumples años?</h2>
         <p class="payment-meta">Agrégalo para que en In Motion podamos celebrarte. Lo puedes cambiar cuando quieras en «Mis datos».</p>
@@ -8807,7 +9166,51 @@ function birthdayPromptCard() {
           </label>
           <button class="button button--red" type="submit">Guardar cumpleaños</button>
         </form>
+        <button class="text-button" type="button" data-prompt-later="cumple">Ahora no</button>
         <p class="payment-meta" id="birthdayPromptMessage" role="status"></p>
+      </article>
+    </section>`;
+}
+
+// Avisos que le piden algo a la persona: uno a la vez, para que el inicio no empiece con
+// una pila de formularios. Primero la encuesta (tiene fecha de cierre), después cumpleaños
+// y datos de contacto. Mientras no conteste el aviso de privacidad, los demás esperan.
+const PROMPT_LATER_DAYS = 7;
+
+function promptLaterKey(id) {
+  return `inmotion_prompt_later_${id}_${authenticatedUser?.id || 'demo'}`;
+}
+
+function promptPostponed(id) {
+  try {
+    return Number(localStorage.getItem(promptLaterKey(id))) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function postponePrompt(id) {
+  try {
+    localStorage.setItem(promptLaterKey(id), String(Date.now() + PROMPT_LATER_DAYS * 86400000));
+  } catch {}
+  renderApp({ keepScroll: true });
+  showToast('Sin problema', `Te lo recordamos en ${PROMPT_LATER_DAYS} días.`);
+}
+
+function homePromptCard() {
+  if (analyticsNoticeCard()) return '';
+  return surveyCard() || birthdayPromptCard() || contactPromptCard();
+}
+
+function contactPromptCard() {
+  if (!isSupabaseConnected || studentPreviewId || !authenticatedProfile || authenticatedProfile.email || promptPostponed('contacto')) return '';
+  return `
+    <section class="section">
+      <article class="surface-card prompt-card">
+        <p class="eyebrow">Completa tus datos</p>
+        <h2>¿Cómo te avisamos de cambios?</h2>
+        <p class="payment-meta">Agrega tu correo y un contacto de emergencia. Toma menos de un minuto.</p>
+        <div class="feedback-card-actions"><button class="button button--red button--small" type="button" data-open-my-data>Completar mis datos</button><button class="text-button" type="button" data-prompt-later="contacto">Ahora no</button></div>
       </article>
     </section>`;
 }
@@ -8822,15 +9225,17 @@ function analyticsNoticeCard() {
       : 'Para mejorar la app y las clases, registramos cómo la usas: cuándo entras, qué pantallas abres, qué videos ves y cuánto de cada uno, qué pasos repasas, qué buscas en los videos, desde qué tipo de dispositivo entras y los errores que te salgan.';
   return `
     <section class="section analytics-notice-section">
-      <article class="surface-card birthday-prompt analytics-notice">
-        <p class="eyebrow">Privacidad</p>
-        <h2>Cómo usamos tus datos en la app</h2>
-        <p class="payment-meta">${escapeHtml(intro)} Lo ve solo la administración de In Motion; no lo vendemos ni lo compartimos con nadie, y no usamos herramientas de terceros. Se guarda unos 13 meses y después se borra.</p>
-        <p class="payment-meta">Si prefieres que no registremos tu uso, puedes apagarlo cuando quieras en «Mis datos y contraseña».</p>
-        <div class="form-actions analytics-notice-actions">
+      <article class="analytics-notice">
+        <p><strong>Tu privacidad</strong> Registramos cómo usas la app para mejorarla. Solo lo ve la administración de In Motion.</p>
+        <div class="analytics-notice-actions">
           <button class="button button--red button--small" type="button" data-analytics-notice="accept">Entendido</button>
           <button class="button button--light button--small" type="button" data-analytics-notice="opt-out">No registrar mi uso</button>
         </div>
+        <details>
+          <summary>Qué se guarda y por cuánto tiempo</summary>
+          <p>${escapeHtml(intro)} No lo vendemos ni lo compartimos con nadie, y no usamos herramientas de terceros. Se guarda unos 13 meses y después se borra.</p>
+          <p>Si prefieres que no registremos tu uso, puedes apagarlo aquí o cuando quieras en «Mis datos y contraseña».</p>
+        </details>
       </article>
     </section>`;
 }
@@ -8921,30 +9326,25 @@ function birthdaysThisMonth() {
 
 function adminBirthdaysSection() {
   if (!isSupabaseConnected) return '';
-  const people = birthdaysThisMonth();
   const today = TODAY.getDate();
+  const people = birthdaysThisMonth();
+  const ahead = people.filter((person) => person.day >= today);
+  const past = people.length - ahead.length;
   // Un alumno puede tener más de un carné: se cuenta por perfil, sin las filas que solo vienen de las listas de clase.
-  const activeStudents = new Map();
-  state.students
-    .filter((item) => !item.fromRoster && item.lifecycleStatus !== 'suspended' && item.lifecycleStatus !== 'archived')
+  const profiles = new Map();
+  activeStudents()
+    .filter((item) => !item.fromRoster)
     .forEach((item) => {
       const key = item.profileId || item.id;
-      if (!activeStudents.get(key)?.birthDate) activeStudents.set(key, item);
+      if (!profiles.get(key)?.birthDate) profiles.set(key, item);
     });
-  const withBirthday = [...activeStudents.values()].filter((item) => birthdayParts(item.birthDate)).length;
-  const coverage = `${withBirthday} de ${activeStudents.size} alumnos ya agregaron su cumpleaños.`;
-  const whenLabel = (day) => (day === today + 1 ? 'Mañana' : day < today ? 'Ya pasó' : `En ${day - today} días`);
+  const withBirthday = [...profiles.values()].filter((item) => birthdayParts(item.birthDate)).length;
+  const whenLabel = (day) => (day === today ? '¡Hoy!' : day === today + 1 ? 'Mañana' : `En ${day - today} días`);
   return `
     <section class="section">
-      <div class="section-head"><div><h2>Cumpleaños de ${escapeHtml(monthName(TODAY))}</h2><p>${escapeHtml(coverage)} Cada quien lo agrega en «Mis datos».</p></div><span class="tag">${people.length}</span></div>
-      ${people.length ? `
-      <div class="table-wrap table-wrap--stack"><table class="data-table"><thead><tr><th scope="col">Nombre</th><th scope="col">Día</th><th scope="col">Quién</th><th scope="col">Cuándo</th></tr></thead><tbody>${people.map((person) => `
-        <tr${person.day === today ? ' class="is-birthday-today"' : ''}>
-          <td data-label="Nombre"><div class="person-cell"><span class="avatar" aria-hidden="true">${escapeHtml(initials(person.name))}</span><strong>${escapeHtml(person.name)}</strong></div></td>
-          <td data-label="Día">${escapeHtml(birthdayLabel(person.birthDate))}</td>
-          <td data-label="Quién">${escapeHtml(person.role)}</td>
-          <td data-label="Cuándo">${person.day === today ? '<span class="status-pill is-paid">Hoy</span>' : escapeHtml(whenLabel(person.day))}</td>
-        </tr>`).join('')}</tbody></table></div>` : `<div class="empty-state"><strong>Nadie cumple años este mes</strong>O todavía no lo han agregado en la app.</div>`}
+      <div class="section-head"><div><h2>Cumpleaños de ${escapeHtml(monthName(TODAY))}</h2><p>${withBirthday} de ${profiles.size} alumnos ya agregaron el suyo en «Mis datos».${past ? ` Este mes ya ${past === 1 ? 'pasó 1' : `pasaron ${past}`}.` : ''}</p></div></div>
+      ${ahead.length ? `<ul class="birthday-row">${ahead.map((person) => `
+        <li class="${person.day === today ? 'is-today' : ''}"><b>${person.day}</b><span><strong>${escapeHtml(person.name)}</strong><small>${escapeHtml(whenLabel(person.day))} · ${escapeHtml(person.role)}</small></span></li>`).join('')}</ul>` : `<p class="quiet-line">Nadie más cumple años en lo que queda del mes, o todavía no lo agregan en la app.</p>`}
     </section>`;
 }
 
@@ -9333,6 +9733,14 @@ function handleModalClick(event) {
 
   const quickPass = event.target.closest('[data-open-validate-pass]');
   if (quickPass) return openValidatePassModal(quickPass.dataset.openValidatePass || null);
+  const accessInvite = event.target.closest('[data-access-invite]');
+  if (accessInvite) return openAccessInvite(accessInvite.dataset.accessInvite);
+  const accessPrepare = event.target.closest('[data-access-prepare]');
+  if (accessPrepare) return prepareAccessInvite(accessPrepare);
+  const accessRemind = event.target.closest('[data-access-remind]');
+  if (accessRemind) return openAccessInvite(accessRemind.dataset.accessRemind, { ready: true });
+  const accessSent = event.target.closest('[data-access-sent]');
+  if (accessSent) return void setTimeout(() => noteAccessInvite(accessSent.dataset.accessSent), 300);
   const openWa = event.target.closest('[data-open-whatsapp]');
   if (openWa) {
     const url = openWa.dataset.openWhatsapp;
@@ -10200,6 +10608,7 @@ function applyPaymentFilter(button) {
 
 function applyStudentFilter(button) {
   studentStatusFilter = button.dataset.studentFilter;
+  studentRowsShown = STUDENT_ROWS_STEP;
   elements.content.querySelectorAll('[data-student-filter]').forEach((chip) => {
     const active = chip === button;
     chip.classList.toggle('is-active', active);
@@ -10249,6 +10658,8 @@ function handleContentClick(event) {
   if (find('[data-open-my-data]')) return openProfile();
   if (find('[data-open-survey]')) return openSurveyModal();
   if (find('[data-survey-later]')) return postponeSurvey();
+  const promptLaterBtn = find('[data-prompt-later]');
+  if (promptLaterBtn) return postponePrompt(promptLaterBtn.dataset.promptLater);
   if (find('[data-open-feedback]')) return openFeedbackModal();
   if (find('[data-open-my-feedback]')) return openMyFeedbackModal();
   const feedbackStatusBtn = find('[data-feedback-status]');
@@ -10316,7 +10727,12 @@ function handleContentClick(event) {
     return renderApp();
   }
   const ddFilter = find('[data-dd-filter]');
+  if (find('[data-dd-more]')) {
+    academyDataShown += ACADEMY_DATA_STEP;
+    return refreshAcademyDataView();
+  }
   if (ddFilter) {
+    academyDataShown = ACADEMY_DATA_STEP;
     academyDataFilter = ddFilter.dataset.ddFilter;
     elements.content.querySelectorAll('[data-dd-filter]').forEach((chip) => {
       chip.classList.toggle('is-active', chip === ddFilter);
@@ -10380,6 +10796,16 @@ function handleContentClick(event) {
   if (planDetail) return openPlanDetail(planDetail.dataset.planDetail);
   const go = find('[data-go]');
   if (go) return routeTo(go.dataset.go);
+  const accessInvite = find('[data-access-invite]');
+  if (accessInvite) return openAccessInvite(accessInvite.dataset.accessInvite);
+  const accessChip = find('[data-access-filter]');
+  if (accessChip) {
+    accessFilter = accessChip.dataset.accessFilter;
+    accessOpenLevel = null;
+    return renderApp({ keepScroll: true });
+  }
+  const accessLevel = find('.access-group > summary');
+  if (accessLevel) accessOpenLevel = accessLevel.parentElement.open ? null : accessLevel.parentElement.dataset.accessLevel;
   if (find('[data-open-scan]')) return openScanModal();
   if (find('[data-open-payment]')) return openPaymentModal();
   if (find('[data-open-student]')) return openNewStudentModal();
@@ -10523,6 +10949,10 @@ function handleContentClick(event) {
   if (classFilter) return applyClassFilter(classFilter);
   const paymentFilter = find('[data-payment-filter]');
   if (paymentFilter) return applyPaymentFilter(paymentFilter);
+  if (find('[data-more-students]')) {
+    studentRowsShown += STUDENT_ROWS_STEP;
+    return updateStudentTableView();
+  }
   const studentFilter = find('[data-student-filter]');
   if (studentFilter) return applyStudentFilter(studentFilter);
 
@@ -10803,12 +11233,14 @@ if (recoveryReport) {
 }
 
 async function handleSignOut() {
+  const userId = authenticatedUser?.id;
   await stopAnalytics();
   studentPreviewId = null;
   setReadOnlyPreview(false);
   hideNewPasswordStep();
   await signOut();
   clearCurrentSessionState();
+  forgetLocalUserData(userId);
   isSupabaseConnected = false;
   authenticatedUser = null;
   authenticatedProfile = null;
@@ -10821,12 +11253,43 @@ async function handleSignOut() {
   showToast('Sesión cerrada', DEMO_MODE ? 'Has vuelto al modo demostración local.' : 'Hasta pronto.');
 }
 
-// La intro tapa la pantalla 2.45 s; entrar antes dejaría la app detrás de la cortina.
-const INTRO_DONE_AT = performance.now() + 2450;
+// La intro completa tapa la pantalla 2.45 s desde que se pinta (inmotionIntroAt, en
+// index.html). Con sesión guardada (html[data-boot]) la cortina no se abre sola: espera a que
+// el portal esté listo, para no mostrar el formulario de ingreso a quien ya entró. El logo
+// animado sale una vez por semana; las demás (data-boot="quick"), quieto y sin espera mínima.
+const BOOT_MODE = document.documentElement.dataset.boot || '';
+const INTRO_DONE_AT = BOOT_MODE === 'quick' ? 0 : (window.inmotionIntroAt ?? performance.now()) + 2450;
 
+function introTimeLeft() {
+  return Math.max(0, INTRO_DONE_AT - performance.now());
+}
+
+let introWaitTimers = [];
+if (BOOT_MODE) {
+  const hint = document.querySelector('#introHint');
+  const say = (text, delay) => window.setTimeout(() => { if (hint) hint.textContent = text; }, delay);
+  introWaitTimers = [say('Abriendo tu portal…', introTimeLeft() + 900), say('Tu conexión está lenta. Seguimos intentando…', introTimeLeft() + 8000)];
+}
+
+function finishIntro() {
+  introWaitTimers.forEach((timer) => window.clearTimeout(timer));
+  if (document.documentElement.dataset.boot) document.querySelector('#intro')?.classList.add('is-leaving');
+}
+
+let entryTimer = 0;
 function enterAuthenticatedApp() {
   const route = window.location.hash.replace('#/', '') || 'inicio';
-  window.setTimeout(() => enterDemo(activeRole, route), Math.max(0, INTRO_DONE_AT - performance.now()));
+  entryTimer = window.setTimeout(() => {
+    enterDemo(activeRole, route);
+    finishIntro();
+  }, introTimeLeft());
+}
+
+// El servidor puede rechazar la sesión mientras la intro todavía tapa la pantalla: sin
+// cancelar la entrada pendiente, el portal se abriría después encima del acceso.
+function cancelPendingEntry() {
+  window.clearTimeout(entryTimer);
+  window.setTimeout(finishIntro, introTimeLeft());
 }
 
 // El catálogo de videos (raíz del sitio) no carga Supabase: solo lee este rol para
@@ -10835,7 +11298,20 @@ const CATALOG_ROLE_KEY = 'inmotion_catalog_role';
 function rememberRoleForCatalog(role) {
   try {
     if (role) localStorage.setItem(CATALOG_ROLE_KEY, role);
-    else localStorage.removeItem(CATALOG_ROLE_KEY);
+    else {
+      localStorage.removeItem(CATALOG_ROLE_KEY);
+      localStorage.removeItem(CATALOG_STUDENT_KEY);
+    }
+  } catch {}
+}
+
+// El catálogo abre con los videos del nivel del alumno: solo nivel y clases, sin nombre ni carné.
+const CATALOG_STUDENT_KEY = 'inmotion_catalog_student';
+function rememberStudentForCatalog() {
+  try {
+    const student = activeRole === 'student' && !studentPreviewId ? currentStudent() : null;
+    if (student) localStorage.setItem(CATALOG_STUDENT_KEY, JSON.stringify({ level: student.level || '', classIds: student.classIds || [] }));
+    else localStorage.removeItem(CATALOG_STUDENT_KEY);
   } catch {}
 }
 
@@ -10862,8 +11338,31 @@ function loginErrorMessage(err) {
   const text = String(err?.message || '');
   if (/invalid login credentials|invalid_grant/i.test(text)) return 'El teléfono o la contraseña no coinciden.';
   if (/email not confirmed/i.test(text)) return 'Tu correo todavía no está confirmado. Revisa tu bandeja de entrada.';
-  if (/failed to fetch|network/i.test(text)) return 'No hay conexión. Revisa tu internet e intenta de nuevo.';
+  if (/failed to fetch|load failed|network/i.test(text)) return 'No hay conexión. Revisa tu internet e intenta de nuevo.';
+  if (/rate limit|too many/i.test(text)) return 'Van muchos intentos seguidos. Espera un minuto y vuelve a probar.';
   return text || 'No se pudo iniciar sesión. Intenta de nuevo.';
+}
+
+let loginFailures = 0;
+
+// «Pedir ayuda por WhatsApp»: lleva el teléfono que la persona ya escribió, para que
+// recepción encuentre su ficha sin preguntar.
+function updateAccessHelpLink() {
+  const link = document.querySelector('#accessHelpLink');
+  if (!link) return;
+  const typed = document.querySelector('#accessLoginForm')?.login.value.trim() || '';
+  const phone = normalizePhoneNumber(typed);
+  link.href = buildWhatsAppUrl(SUPPORT_WHATSAPP, `Hola, necesito ayuda para entrar a la app de In Motion.${phone ? ` Mi teléfono es ${typed}.` : ''}`);
+}
+
+// Las invitaciones traen el teléfono en el enlace (#tel=55551234) para que la persona solo
+// escriba su contraseña. Va después del # porque esa parte nunca viaja al servidor.
+function prefillLoginFromLink() {
+  const match = window.location.hash.match(/^#tel=(\d{8})$/);
+  if (!match) return;
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  const form = document.querySelector('#accessLoginForm');
+  if (form) form.login.value = `${match[1].slice(0, 4)}-${match[1].slice(4)}`;
 }
 
 async function handleAccessLogin(event) {
@@ -10901,6 +11400,9 @@ async function handleAccessLogin(event) {
   } catch (err) {
     noteFailedLogin();
     errEl.textContent = loginErrorMessage(err);
+    loginFailures += 1;
+    if (loginFailures >= 2) document.querySelector('.access-help')?.classList.add('is-highlighted');
+    form.password.select();
     form.password.focus();
   } finally {
     submitBtn.disabled = false;
@@ -10909,6 +11411,16 @@ async function handleAccessLogin(event) {
 }
 
 document.querySelector('#accessLoginForm')?.addEventListener('submit', handleAccessLogin);
+document.querySelector('#accessLoginForm')?.login.addEventListener('input', updateAccessHelpLink);
+if (!DEMO_MODE) {
+  prefillLoginFromLink();
+  updateAccessHelpLink();
+}
+loadPracticeVideos();
+// Lo que cambió durante la visita (un aviso contestado, el cumpleaños) queda en lo guardado.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && isSupabaseConnected && !supabaseSyncError) saveBootSnapshot();
+});
 
 // Primer ingreso: la contraseña que llegó por WhatsApp sirve una sola vez para entrar
 // y la persona pone una propia antes de ver la app (mustChangePassword en supabase.js).
@@ -11061,84 +11573,85 @@ function openAuthModal() {
 }
 
 // Trae de nuevo todo lo remoto sin redibujar (Completar datos lo usa tras cada fila).
+// Todas las consultas salen a la vez: en fila, cada una sumaba su viaje al servidor y el
+// portal tardaba segundos en abrir con datos móviles. Lo que necesita el mapa de carnés
+// (pagos, asistencias, canciones) espera a los alumnos por dentro, no antes de pedir.
+// Devuelve false si la sesión cambió mientras cargaba: quien llama no debe pintar nada.
 async function loadRemoteData() {
-  // 1. Clases remotas
-  const remoteClasses = await fetchRemoteClasses();
-  if (Array.isArray(remoteClasses)) {
-    classData = remoteClasses;
-  }
+  const serial = sessionSerial;
+  const role = activeRole;
+  const seesRosters = role === 'teacher' || role === 'admin';
+  const studentsReady = fetchRemoteStudents();
+  const rostersReady = seesRosters ? fetchClassRosters() : null;
+  // Las listas traen a los alumnos que el maestro no ve por inscripción: sin ellas no se
+  // pueden leer sus marcas de asistencia.
+  const cardsReady = Promise.all([studentsReady, rostersReady]);
 
-  // 2. Alumnos remotos (las respuestas remotas vacías reemplazan el ámbito, sin mezclar datos demo)
-  const remoteStudents = await fetchRemoteStudents();
-  if (Array.isArray(remoteStudents)) {
-    state.students = remoteStudents;
-    persistState(state);
-  }
+  const [remoteClasses, remoteStudents, remotePayments, rosterRows, sessions, remoteAttendance, staff, extras, songs, feedback, survey, access] = await Promise.all([
+    fetchRemoteClasses(),
+    studentsReady,
+    fetchRemotePayments(studentsReady),
+    rostersReady,
+    seesRosters ? fetchRemoteSessions() : [],
+    fetchRemoteAttendance(cardsReady),
+    role === 'admin' ? fetchRemoteStaff() : null,
+    role === 'admin' ? fetchRemoteExtraPayments(studentsReady) : null,
+    // Rockola: se enciende solo si la base ya tiene la tabla (migración 013).
+    ['student', 'teacher'].includes(role) ? fetchSongRequests(role, cardsReady) : null,
+    // Comentarios: se encienden solo si la base ya tiene la tabla (migración 018).
+    role === 'admin' ? fetchFeedbackInbox({ limit: 0 }).catch(() => null) : fetchMyFeedback(),
+    // Encuesta: solo alumnos, si la base tiene una abierta que no han contestado (migración 020).
+    role === 'student' ? fetchMySurvey() : null,
+    // Accesos: la pantalla avisa si la base todavía no tiene la función (migración 021).
+    role === 'admin' ? fetchAccessOverview().catch(() => null) : null
+  ]);
+  if (serial !== sessionSerial) return false;
 
-  // 3. Pagos remotos (las respuestas remotas vacías reemplazan el ámbito, sin mezclar datos demo)
-  const remotePayments = await fetchRemotePayments(state.students);
-  if (Array.isArray(remotePayments)) {
-    state.payments = remotePayments;
-    persistState(state);
-  }
+  // Las respuestas remotas vacías reemplazan el ámbito: nunca se mezclan con datos demo.
+  if (Array.isArray(remoteClasses)) classData = remoteClasses;
+  if (Array.isArray(remoteStudents)) state.students = remoteStudents;
+  if (Array.isArray(remotePayments)) state.payments = remotePayments;
+  if (Array.isArray(remoteAttendance)) state.attendanceLog = remoteAttendance;
 
-  // 4. Listas de clase (maestro y administración). Va antes de las asistencias: trae a
-  // los alumnos que el maestro no ve por inscripción, para poder leer sus marcas.
   classRosters = null;
-  if (activeRole === 'teacher' || activeRole === 'admin') {
-    const rosterRows = await fetchClassRosters();
-    if (rosterRows) {
-      classRosters = new Map();
-      for (const row of rosterRows) {
-        if (!classRosters.has(row.classId)) classRosters.set(row.classId, []);
-        classRosters.get(row.classId).push(row);
-        if (!studentById(row.studentId)) {
-          const name = `${row.firstName} ${row.lastName}`.trim() || 'Alumno In Motion';
-          state.students.push({
-            id: row.studentId, profileId: row.profileId, name, firstName: row.firstName, lastName: row.lastName,
-            initials: initials(name) || 'IM', plan: row.plan, classIds: [], memberships: [], phone: 'Sin registrar',
-            status: 'active', lifecycleStatus: 'active', level: 'Sin nivel', fromRoster: true
-          });
-        }
+  if (rosterRows) {
+    classRosters = new Map();
+    for (const row of rosterRows) {
+      if (!classRosters.has(row.classId)) classRosters.set(row.classId, []);
+      classRosters.get(row.classId).push(row);
+      if (!studentById(row.studentId)) {
+        const name = `${row.firstName} ${row.lastName}`.trim() || 'Alumno In Motion';
+        state.students.push({
+          id: row.studentId, profileId: row.profileId, name, firstName: row.firstName, lastName: row.lastName,
+          initials: initials(name) || 'IM', plan: row.plan, classIds: [], memberships: [], phone: 'Sin registrar',
+          status: 'active', lifecycleStatus: 'active', level: 'Sin nivel', fromRoster: true
+        });
       }
     }
-    takenSessions = new Set(await fetchRemoteSessions());
+  }
+  if (seesRosters) takenSessions = new Set(sessions);
+  if (role === 'admin') {
+    staffProfiles = staff;
+    extraPayments = extras;
+    accessOverview = access;
   }
 
-  // 5. Asistencias remotas (reemplaza sin preservar marcas viejas ni demo)
-  const remoteAttendance = await fetchRemoteAttendance();
-  if (Array.isArray(remoteAttendance)) {
-    state.attendanceLog = remoteAttendance;
-    persistState(state);
-  }
-
-  if (activeRole === 'admin') {
-    staffProfiles = await fetchRemoteStaff();
-    extraPayments = await fetchRemoteExtraPayments(state.students);
-  }
-
-  // 6. Rockola: se enciende solo si la base ya tiene la tabla (migración 013).
-  const songs = ['student', 'teacher'].includes(activeRole) ? await fetchSongRequests(activeRole) : null;
   MUSIC_ENABLED = Array.isArray(songs);
   if (songs) state.musicSuggestions = songs.map(decorateSongRequest);
 
-  // 7. Comentarios: se encienden solo si la base ya tiene la tabla (migración 018).
-  if (activeRole === 'admin') {
-    try {
-      feedbackCounts = (await fetchFeedbackInbox({ limit: 0 }))?.counts || null;
-    } catch {
-      feedbackCounts = null;
-    }
+  if (role === 'admin') {
+    feedbackCounts = feedback?.counts || null;
     FEEDBACK_ENABLED = Boolean(feedbackCounts);
   } else {
-    const mine = await fetchMyFeedback();
-    FEEDBACK_ENABLED = Array.isArray(mine);
-    myFeedback = mine || [];
+    FEEDBACK_ENABLED = Array.isArray(feedback);
+    myFeedback = feedback || [];
   }
-
-  // 8. Encuesta: solo alumnos, si la base tiene una abierta que no han contestado (migración 020).
-  const survey = activeRole === 'student' ? await fetchMySurvey() : null;
   surveyOpen = Boolean(survey && survey.survey_id === SURVEY.id && !survey.answered);
+
+  persistState(state);
+  rememberStudentForCatalog();
+  saveBootSnapshot();
+  return true;
 }
 
 // Completa una canción de la base con lo que pinta la tarjeta: clase, maestro y etiqueta.
@@ -11159,44 +11672,238 @@ function decorateSongRequest(raw) {
 
 async function syncWithSupabase() {
   if (!isSupabaseConnected) return;
+  const serial = sessionSerial;
   try {
-    await loadRemoteData();
+    if (!await loadRemoteData()) return;
     supabaseSyncError = null;
 
     if (!elements.app.classList.contains('is-hidden')) {
       renderApp();
     }
   } catch (err) {
+    if (serial !== sessionSerial) return;
     supabaseSyncError = err.message;
     console.warn('[In Motion] No se pudo sincronizar con Supabase:', err.message);
     if (!elements.app.classList.contains('is-hidden')) {
       renderApp();
     }
-    showToast('Error de sincronización', `No se pudieron cargar datos remotos: ${err.message}.`);
+    showToast('No se pudieron cargar tus datos', 'Revisa tu conexión e intenta de nuevo.');
   }
+}
+
+// ------------------------------------------------------------------------------
+// Apertura inmediata (alumnos y encargados)
+// Al reabrir con sesión se pinta lo último que se cargó en este dispositivo y, mientras
+// la persona ya lo ve, se valida la sesión y se traen los datos nuevos. Maestros y
+// administración esperan los datos frescos: trabajan sobre listas y cobros que cambian.
+// ------------------------------------------------------------------------------
+const BOOT_SNAPSHOT_PREFIX = 'inmotion-academy-snapshot-';
+const BOOT_SNAPSHOT_VERSION = 1;
+const BOOT_SNAPSHOT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const BOOT_SNAPSHOT_ROLES = ['student', 'guardian'];
+
+// Lo que ve la persona, en un solo objeto: sirve para guardarlo y para saber si cambió.
+function bootSnapshotData() {
+  return {
+    classes: classData,
+    students: state.students,
+    payments: state.payments,
+    attendanceLog: state.attendanceLog,
+    musicSuggestions: state.musicSuggestions,
+    music: MUSIC_ENABLED,
+    feedback: FEEDBACK_ENABLED,
+    myFeedback,
+    survey: surveyOpen
+  };
+}
+
+function saveBootSnapshot() {
+  if (DEMO_MODE || studentPreviewId || !authenticatedUser?.id || !BOOT_SNAPSHOT_ROLES.includes(authenticatedProfile?.role)) return;
+  try {
+    localStorage.setItem(BOOT_SNAPSHOT_PREFIX + authenticatedUser.id, JSON.stringify({
+      version: BOOT_SNAPSHOT_VERSION, savedAt: Date.now(), profile: authenticatedProfile, data: bootSnapshotData()
+    }));
+  } catch {} // Sin espacio o almacenamiento bloqueado: la próxima vez abre como antes.
+}
+
+function readBootSnapshot() {
+  const session = peekStoredSession();
+  if (DEMO_MODE || !session) return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(BOOT_SNAPSHOT_PREFIX + session.user.id));
+    const usable = saved?.version === BOOT_SNAPSHOT_VERSION
+      && Date.now() - Number(saved.savedAt) < BOOT_SNAPSHOT_MAX_AGE_MS
+      && BOOT_SNAPSHOT_ROLES.includes(saved.profile?.role)
+      && saved.profile.user_id === session.user.id
+      && Array.isArray(saved.data?.classes) && Array.isArray(saved.data?.students)
+      && !mustChangePassword(session.user, saved.profile);
+    return usable ? { user: session.user, profile: saved.profile, data: saved.data } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Al cerrar sesión no queda nada de la persona en el dispositivo.
+function forgetLocalUserData(userId) {
+  if (!userId) return;
+  try {
+    localStorage.removeItem(BOOT_SNAPSHOT_PREFIX + userId);
+    localStorage.removeItem(`inmotion-academy-user-${userId}`);
+  } catch {}
+}
+
+// Al abrir sin nadie adentro: borra lo que quedó de una sesión que venció con la app abierta.
+function forgetEveryLocalUser() {
+  try {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('inmotion-academy-user-') || key.startsWith(BOOT_SNAPSHOT_PREFIX))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {}
+  rememberRoleForCatalog(null);
+}
+
+function openFromSnapshot({ user, profile, data }) {
+  clearCurrentSessionState();
+  primeStoredSession(profile);
+  authenticatedUser = user;
+  authenticatedProfile = profile;
+  isSupabaseConnected = true;
+  activeRole = profile.role;
+  rememberRoleForCatalog(activeRole);
+  classData = data.classes;
+  state = {
+    ...createEmptyConnectedState(),
+    students: data.students,
+    payments: data.payments || [],
+    attendanceLog: data.attendanceLog || [],
+    musicSuggestions: data.musicSuggestions || []
+  };
+  MUSIC_ENABLED = Boolean(data.music);
+  FEEDBACK_ENABLED = Boolean(data.feedback);
+  myFeedback = data.myFeedback || [];
+  surveyOpen = Boolean(data.survey);
+  startAnalytics({ uid: user.id, role: activeRole, optOut: Boolean(profile.analytics_opt_out), restored: true, cached: true });
+  enterAuthenticatedApp();
+}
+
+// Segunda mitad de la apertura inmediata: con la persona ya adentro, valida y actualiza.
+async function refreshAfterSnapshot() {
+  const before = JSON.stringify([authenticatedProfile, bootSnapshotData()]);
+  const serial = sessionSerial;
+  try {
+    const session = await restoreSession();
+    if (serial !== sessionSerial) return;
+    if (!session?.profile) return expireToLogin();
+    if (session.profile.role !== activeRole || mustChangePassword(session.user, session.profile)) {
+      // Cambió su rol o administración le reinició la contraseña: se vuelve a entrar completo.
+      await stopAnalytics({ logout: false });
+      await applyAuthenticatedSession(session, { restored: true });
+      if (mustChangePassword(session.user, session.profile)) {
+        cancelPendingEntry();
+        showNewPasswordStep(session.profile.first_name);
+      } else enterDemo(activeRole, 'inicio');
+      return;
+    }
+    authenticatedUser = session.user;
+    authenticatedProfile = session.profile;
+    if (!await loadRemoteData()) return;
+    supabaseSyncError = null;
+  } catch (err) {
+    if (serial !== sessionSerial) return;
+    console.warn('[In Motion] Se muestran los datos guardados:', err.message);
+    supabaseSyncError = err.message;
+    supabaseSyncStale = true;
+  }
+  if (supabaseSyncError || JSON.stringify([authenticatedProfile, bootSnapshotData()]) !== before) renderWhenIdle();
+}
+
+// Redibuja sin mover la pantalla. Si la persona está escribiendo en el contenido, espera a
+// que termine: un redibujo le borraría lo que lleva.
+function renderWhenIdle() {
+  if (elements.app.classList.contains('is-hidden')) return;
+  const typing = document.activeElement?.closest?.('#mainContent input:not([type="checkbox"]), #mainContent textarea, #mainContent select');
+  if (typing) {
+    typing.addEventListener('blur', () => window.setTimeout(renderWhenIdle, 0), { once: true });
+    return;
+  }
+  renderApp({ keepScroll: true });
+}
+
+// La sesión guardada ya no sirve: vuelve al acceso con el teléfono puesto y el motivo.
+function expireToLogin() {
+  cancelPendingEntry();
+  const email = String(authenticatedUser?.email || '');
+  const phone = email.match(/^502(\d{4})(\d{4})@/);
+  const userId = authenticatedUser?.id;
+  closeModal();
+  clearCurrentSessionState();
+  forgetLocalUserData(userId);
+  isSupabaseConnected = false;
+  authenticatedUser = null;
+  authenticatedProfile = null;
+  rememberRoleForCatalog(null);
+  state = loadState();
+  updateShell();
+  leaveDemo();
+  const form = document.querySelector('#accessLoginForm');
+  if (form && email) form.login.value = phone ? `${phone[1]}-${phone[2]}` : email;
+  document.querySelector('#accessLoginError').textContent = 'Tu sesión venció. Escribe tu contraseña para volver a entrar.';
+  form?.password.focus();
 }
 
 async function initSessionAndBoot() {
   registerWebMcpTools();
   elements.demoBadge?.addEventListener('click', openAuthModal);
 
+  const snapshot = readBootSnapshot();
+  if (snapshot) {
+    openFromSnapshot(snapshot);
+    updateShell();
+    return refreshAfterSnapshot();
+  }
+
+  const storedSession = DEMO_MODE ? null : peekStoredSession();
   try {
     const authSession = await restoreSession();
     if (authSession && authSession.profile) {
       await applyAuthenticatedSession(authSession, { restored: true });
       if (!DEMO_MODE && mustChangePassword(authSession.user, authSession.profile)) {
-        window.setTimeout(() => showNewPasswordStep(authSession.profile?.first_name), Math.max(0, INTRO_DONE_AT - performance.now()));
+        window.setTimeout(() => {
+          showNewPasswordStep(authSession.profile?.first_name);
+          finishIntro();
+        }, introTimeLeft());
       } else if (!DEMO_MODE) enterAuthenticatedApp();
     } else {
       isSupabaseConnected = false;
       state = loadState();
+      if (storedSession) {
+        forgetLocalUserData(storedSession.user.id);
+        rememberRoleForCatalog(null);
+        document.querySelector('#accessLoginError').textContent = 'Tu sesión venció. Escribe tu contraseña para volver a entrar.';
+      } else if (!DEMO_MODE) forgetEveryLocalUser();
+      window.setTimeout(finishIntro, introTimeLeft());
     }
   } catch (e) {
-    console.warn('[In Motion] Inicio en modo demostración local:', e.message);
+    console.warn('[In Motion] No se pudo restaurar la sesión:', e.message);
     isSupabaseConnected = false;
     state = loadState();
+    if (!DEMO_MODE) {
+      // Sin conexión la sesión sigue guardada: se ofrece reintentar, no volver a escribir la contraseña.
+      if (e.offline) showOfflineNotice();
+      else document.querySelector('#accessLoginError').textContent = loginErrorMessage(e);
+    }
+    window.setTimeout(finishIntro, introTimeLeft());
   }
   updateShell();
+}
+
+function showOfflineNotice() {
+  const form = document.querySelector('#accessLoginForm');
+  const notice = document.querySelector('#accessOffline');
+  if (!notice) return;
+  if (form) form.hidden = true;
+  notice.hidden = false;
+  notice.querySelector('button')?.addEventListener('click', () => window.location.reload(), { once: true });
 }
 
 window.inmotionAuth = {
@@ -11232,6 +11939,7 @@ const ANALYTICS_EVENT_LABELS = {
   student_created: 'Creó un alumno',
   staff_created: 'Agregó al equipo',
   password_reset_by_admin: 'Reinició una contraseña',
+  access_invite_sent: 'Invitó por WhatsApp',
   student_preview_started: 'Abrió vista de alumno',
   analytics_viewed: 'Abrió Uso de la app',
   pwa_installed: 'Instaló la app',
@@ -12220,6 +12928,7 @@ document.addEventListener('click', (event) => {
   if (!link) return;
   const href = link.getAttribute('href') || '';
   const from = href.includes('#subir-video') ? 'subir_video'
+    : href.includes('#video=') ? 'video_sugerido'
     : link.classList.contains('nav-item--videos') ? 'nav'
     : 'inicio';
   track('videos_link_click', { from });
@@ -12505,27 +13214,6 @@ async function openMyFeedbackModal() {
   }
 }
 
-function adminFeedbackNotice() {
-  if (!FEEDBACK_ENABLED || !feedbackCounts) return '';
-  const nuevo = Number(feedbackCounts.nuevo) || 0;
-  if (nuevo > 0) {
-    return `
-      <section class="section">
-        <article class="surface-card admin-notice">
-          <p class="eyebrow">Comentarios</p>
-          <h2>${nuevo === 1 ? '1 comentario nuevo' : `${escapeHtml(nuevo)} comentarios nuevos`}</h2>
-          <div class="form-actions"><button class="button button--red button--small" type="button" data-go="comentarios">Ver comentarios</button></div>
-        </article>
-      </section>`;
-  }
-  return `
-    <section class="section">
-      <div class="surface-card feedback-admin-quiet">
-        <span class="payment-meta">Comentarios: no hay nuevos.</span>
-        <button class="text-button" type="button" data-go="comentarios">Ver todos →</button>
-      </div>
-    </section>`;
-}
 
 function renderAdminFeedback() {
   if (!isSupabaseConnected || DEMO_MODE) {

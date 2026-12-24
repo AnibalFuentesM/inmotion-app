@@ -105,23 +105,23 @@ export function createDancePlayer(container, options = {}) {
 
           <div class="dance-overlay-badges">
             <span class="dance-status-badge dance-status-badge--mirror" data-element="mirrorBadge" style="${isMirrored ? '' : 'display: none;'}">
-              <span class="material-symbols-outlined" style="font-size: 14px;">flip</span>
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">flip</span>
               <span>Espejo</span>
             </span>
 
             <span class="dance-status-badge dance-status-badge--speed" data-element="speedBadge" style="${playbackSpeed !== 1.0 ? '' : 'display: none;'}">
-              <span class="material-symbols-outlined" style="font-size: 14px;">speed</span>
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">speed</span>
               <span data-element="speedBadgeText">${playbackSpeed}x</span>
             </span>
 
             <span class="dance-status-badge dance-status-badge--loop" data-element="loopBadge" style="${isLoopActive ? '' : 'display: none;'}">
-              <span class="material-symbols-outlined" style="font-size: 14px;">repeat</span>
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">repeat</span>
               <span data-element="loopBadgeText">Bucle A-B</span>
             </span>
 
             <!-- Botón salir directo para móvil en pantalla completa -->
             <button type="button" class="dance-fs-close-btn" data-element="fsExitTopBtn" title="Salir de pantalla completa">
-              <span class="material-symbols-outlined" style="font-size: 18px;">fullscreen_exit</span>
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">fullscreen_exit</span>
               <span>Salir</span>
             </button>
           </div>
@@ -129,7 +129,7 @@ export function createDancePlayer(container, options = {}) {
 
         <!-- Indicador central flotante de Play/Pausa animado -->
         <div class="dance-center-icon" data-element="centerIcon">
-          <span class="material-symbols-outlined" data-element="centerIconSymbol" style="font-size: 40px;">play_arrow</span>
+          <span class="material-symbols-outlined" aria-hidden="true" data-element="centerIconSymbol" style="font-size: 40px;">play_arrow</span>
         </div>
       </div>
 
@@ -156,20 +156,18 @@ export function createDancePlayer(container, options = {}) {
           <div class="dance-controls-row">
             <div class="dance-controls-group">
               <!-- Play / Pausa -->
-              <button type="button" class="dance-btn dance-btn--primary dance-btn--icon" data-element="playBtn" title="Reproducir / Pausar (Espacio)">
-                <span class="material-symbols-outlined" data-element="playBtnIcon" style="font-size: 22px;">play_arrow</span>
+              <button type="button" class="dance-btn dance-btn--primary dance-btn--icon" data-element="playBtn" aria-label="Reproducir" title="Reproducir / Pausar (Espacio)">
+                <span class="material-symbols-outlined" aria-hidden="true" data-element="playBtnIcon" style="font-size: 22px;">play_arrow</span>
               </button>
 
               <!-- Salto -3s (repasar la cuenta del paso) -->
               <button type="button" class="dance-btn" data-element="skipBackBtn" title="Retroceder 3 segundos (Repetir cuenta)">
-                <span class="material-symbols-outlined" style="font-size: 16px;">replay_10</span>
-                <span>-3s</span>
+                <span>−3 s</span>
               </button>
 
               <!-- Salto +3s -->
               <button type="button" class="dance-btn" data-element="skipForwardBtn" title="Avanzar 3 segundos">
-                <span>+3s</span>
-                <span class="material-symbols-outlined" style="font-size: 16px;">forward_10</span>
+                <span>+3 s</span>
               </button>
             </div>
 
@@ -185,13 +183,13 @@ export function createDancePlayer(container, options = {}) {
 
               <!-- Botón MODO ESPEJO -->
               <button type="button" class="dance-btn dance-btn--mirror ${isMirrored ? 'is-active' : ''}" data-element="mirrorBtn" title="Modo Espejo (Atajo: M)">
-                <span class="material-symbols-outlined" style="font-size: 18px;">flip</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">flip</span>
                 <span>Espejo</span>
               </button>
 
               <!-- Botón Pantalla Completa -->
-              <button type="button" class="dance-btn dance-btn--icon" data-element="fullscreenBtn" title="Pantalla completa">
-                <span class="material-symbols-outlined" data-element="fullscreenIcon" style="font-size: 18px;">fullscreen</span>
+              <button type="button" class="dance-btn dance-btn--icon" data-element="fullscreenBtn" aria-label="Pantalla completa" title="Pantalla completa">
+                <span class="material-symbols-outlined" aria-hidden="true" data-element="fullscreenIcon" style="font-size: 18px;">fullscreen</span>
               </button>
             </div>
           </div>
@@ -200,7 +198,7 @@ export function createDancePlayer(container, options = {}) {
           <div class="dance-loop-panel">
             <div class="dance-loop-info">
               <div class="dance-loop-title">
-                <span class="material-symbols-outlined" style="font-size: 15px; color: #22c55e;">all_inclusive</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 15px; color: #22c55e;">all_inclusive</span>
                 <span>Bucle de práctica (Loop A-B)</span>
               </div>
               <div class="dance-loop-times" data-element="loopTimesDisplay">
@@ -211,25 +209,25 @@ export function createDancePlayer(container, options = {}) {
             <div class="dance-controls-group dance-loop-actions">
               <!-- Botón Marcar A -->
               <button type="button" class="dance-btn" data-element="markABtn" title="Fijar Punto A en el segundo actual (Atajo: A)">
-                <span class="material-symbols-outlined" style="font-size: 16px; color: #22c55e;">flag</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 16px; color: #22c55e;">flag</span>
                 <span>Marcar [A]</span>
               </button>
 
               <!-- Botón Marcar B -->
               <button type="button" class="dance-btn" data-element="markBBtn" title="Fijar Punto B en el segundo actual (Atajo: B)">
-                <span class="material-symbols-outlined" style="font-size: 16px; color: #3b82f6;">flag</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 16px; color: #3b82f6;">flag</span>
                 <span>Marcar [B]</span>
               </button>
 
               <!-- Alternar Bucle Activo -->
               <button type="button" class="dance-btn dance-btn--loop ${isLoopActive ? 'is-active' : ''}" data-element="toggleLoopBtn" title="Activar/Desactivar repetición (Atajo: L)">
-                <span class="material-symbols-outlined" style="font-size: 16px;">repeat</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 16px;">repeat</span>
                 <span data-element="toggleLoopBtnText">${isLoopActive ? 'Bucle ON' : 'Bucle OFF'}</span>
               </button>
 
               <!-- Limpiar Puntos -->
               <button type="button" class="dance-btn" data-element="clearLoopBtn" title="Borrar puntos A y B">
-                <span class="material-symbols-outlined" style="font-size: 16px;">close</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 16px;">close</span>
                 <span>Limpiar</span>
               </button>
             </div>
@@ -239,12 +237,12 @@ export function createDancePlayer(container, options = {}) {
           <div class="dance-steps-panel" data-element="stepsPanel" ${steps.length ? '' : 'hidden'}>
             <div class="dance-steps-head">
               <div class="dance-loop-title">
-                <span class="material-symbols-outlined" style="font-size: 15px; color: #ed2630;">format_list_numbered</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 15px; color: #e20c14;">format_list_numbered</span>
                 <span data-element="stepsTitle">Pasos del video</span>
               </div>
               <button type="button" class="dance-btn" data-element="stepsToggleBtn" hidden></button>
               <button type="button" class="dance-btn dance-btn--loop" data-element="repeatStepBtn" title="Repetir en bucle el paso que estás viendo">
-                <span class="material-symbols-outlined" style="font-size: 16px;">repeat_one</span>
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 16px;">repeat_one</span>
                 <span>Repetir este paso</span>
               </button>
             </div>
@@ -330,7 +328,7 @@ export function createDancePlayer(container, options = {}) {
     return tagsList
       .map(
         (t) =>
-          `<span class="dance-tag-chip"><span class="material-symbols-outlined" style="font-size: 12px;">sell</span>${escapeHtml(
+          `<span class="dance-tag-chip"><span class="material-symbols-outlined" aria-hidden="true" style="font-size: 12px;">sell</span>${escapeHtml(
             t
           )}</span>`
       )
@@ -681,6 +679,7 @@ export function createDancePlayer(container, options = {}) {
 
   function updateFullscreenButtons(inFs) {
     fullscreenBtn.setAttribute('title', inFs ? 'Salir de pantalla completa' : 'Pantalla completa');
+    fullscreenBtn.setAttribute('aria-label', inFs ? 'Salir de pantalla completa' : 'Pantalla completa');
     if (fullscreenIcon) {
       fullscreenIcon.textContent = inFs ? 'fullscreen_exit' : 'fullscreen';
     }
@@ -770,6 +769,12 @@ export function createDancePlayer(container, options = {}) {
     }
   }
 
+  // Alto real de los controles: en vertical, el video usa el espacio que queda libre arriba.
+  const hudObserver = new ResizeObserver(([entry]) => {
+    playerRoot.style.setProperty('--hud-height', `${Math.ceil(entry.target.offsetHeight)}px`);
+  });
+  hudObserver.observe(container.querySelector('[data-element="bottomHud"]'));
+
   document.addEventListener('fullscreenchange', handleFsChange);
   document.addEventListener('webkitfullscreenchange', handleFsChange);
 
@@ -782,6 +787,7 @@ export function createDancePlayer(container, options = {}) {
 
   video.addEventListener('play', () => {
     playBtnIcon.textContent = 'pause';
+    playBtn.setAttribute('aria-label', 'Pausar');
     flashCenterIcon('play_arrow');
     if (isFullscreenActive()) {
       scheduleHudHide();
@@ -790,6 +796,7 @@ export function createDancePlayer(container, options = {}) {
 
   video.addEventListener('pause', () => {
     playBtnIcon.textContent = 'play_arrow';
+    playBtn.setAttribute('aria-label', 'Reproducir');
     flashCenterIcon('pause');
     clearHudHideTimer();
     playerRoot.classList.remove('is-hud-hidden');
@@ -1031,6 +1038,7 @@ export function createDancePlayer(container, options = {}) {
     },
     destroy() {
       window.removeEventListener('keydown', handleKeyDown);
+      hudObserver.disconnect();
       document.removeEventListener('fullscreenchange', handleFsChange);
       document.removeEventListener('webkitfullscreenchange', handleFsChange);
       clearHudHideTimer();

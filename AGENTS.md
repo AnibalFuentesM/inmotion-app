@@ -38,6 +38,8 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
 | Comportamiento / pantallas de la app | `academia/assets/js/academy.js` |
 | Estructura, intro y shell de la app | `academia/index.html` |
 | El catálogo (maquetado) | `index.html` |
+| Apariencia del catálogo | `assets/css/app.css` (y `dance-player.css` para el reproductor) |
+| Videos del catálogo y a qué nivel le sirve cada uno | `assets/js/practice-videos.js` |
 | Datos del catálogo (sheet, gid, webapp) | `assets/js/config.js` |
 | Lógica del catálogo | `assets/js/*.js` |
 | Panel de staff (Drive + Sheets) | `apps-script/Code.gs`, `apps-script/Index.html` |
@@ -47,6 +49,9 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
 1. **`academia/` es autocontenida.** No la hagas depender de `/assets/` ni al revés.
    Está duplicado el logo a propósito: así la carpeta se puede sacar a su propio repo
    sin reescribir una sola ruta.
+   Única excepción: el inicio del alumno muestra los videos de su nivel y para eso carga
+   `assets/js/practice-videos.js` con `import()` (`loadPracticeVideos`). Ese archivo es solo
+   datos y funciones puras; si no está, el inicio muestra un enlace al catálogo y nada se rompe.
 2. **El estilo de la app se cambia en `academy-theme.css`, nunca en `academy.css`.**
    El theme es una capa de overrides que se carga después; borrarlo devuelve el diseño base
    intacto. Si un cambio no se puede expresar como override, decilo antes de editar la base.
@@ -57,26 +62,38 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    `academy-theme.css`, nunca los usos.
 4. **El logo animado de la intro va inline en `academia/index.html`.**
    No lo conviertas a `<img src>`: el navegador renderiza el SVG pero no ejecuta sus
-   animaciones CSS, y la intro sale en negro. La cortina sale a los 2.45s, justo después
-   de que termina la animación; si cambiás una, cambiá la otra.
+   animaciones CSS, y la intro sale en negro. Sin sesión, la cortina sale a los 2.45s, justo
+   después de que termina la animación; si cambiás una, cambiá la otra.
+   Con sesión guardada (`html[data-boot]`, script del `<head>`) la quita `finishIntro` cuando el
+   portal está listo: completa una vez por semana (`full`) y breve las demás (`quick`).
 5. **La app no tiene backend.** Todo persiste en `localStorage` bajo la clave
    `inmotion-academy-demo-v1`. No inventes llamadas a una API que no existe.
 6. **El catálogo se configura solo desde `assets/js/config.js`.** No hardcodees URLs
    de Sheets ni de Apps Script en otro archivo.
 7. **No hay paso de build.** No agregues bundler, framework ni dependencias sin acordarlo.
+   El catálogo ya no usa Tailwind por CDN ni la fuente completa de íconos de Google: su CSS está
+   escrito a mano en `assets/css/app.css` y los íconos salen de `assets/fonts/iconos.woff2`, que
+   solo trae los que se usan. Para sumar un ícono, sigue la nota al inicio de `app.css`; si falta,
+   en pantalla sale su nombre en letras.
 8. **Entrada de la academia: login o demo.** Sin parámetros, `academia/` muestra el login
    (Supabase Auth) y el rol sale de `profiles.role`; una cuenta sin rol válido no entra.
    Los alumnos ingresan con su teléfono: la cuenta usa el correo interno
    `502XXXXXXXX@tel.inmotion.invalid` (ver `loginIdToEmail`); el equipo puede usar su correo.
    Las cuentas se crean con `scripts/crear-cuentas.mjs` (requiere la migración 005).
    Si alguien olvida su contraseña, administración la reinicia con «Reiniciar contraseña» en la
-   ficha del alumno (`admin_reset_password`, migración 011) o con `scripts/reiniciar-contrasena.mjs`
+   ficha del alumno (`admin_reset_password`, migración 011), desde «Accesos» (regla 20) o con `scripts/reiniciar-contrasena.mjs`
    (también sirve para el equipo, por correo). No hay recuperación por correo.
    Las listas de alumnos y contraseñas van en `cuentas/`, que está en `.gitignore`.
    El selector de roles con datos ficticios solo aparece en `academia/?demo`. En el HTML,
    `data-demo-only` y `data-login-only` marcan qué se ve en cada modo.
    Alumnos, encargados y maestros deben crear su propia contraseña en el primer ingreso
    (`mustChangePassword`: falta `user_metadata.password_changed_at`, que `updatePassword` marca).
+   El enlace `academia/#tel=55551234` deja escrito el teléfono en el login (lo usan las invitaciones).
+   **Sin conexión no se cierra la sesión.** Solo se borra si Supabase la rechaza (400/401/403);
+   un fallo de red sale como `err.offline`. Alumnos y encargados abren con lo último que vieron
+   (`readBootSnapshot`, solo en su dispositivo, 30 días, se borra al cerrar sesión) mientras llegan
+   los datos nuevos; maestros y administración esperan los datos reales. `loadRemoteData` pide todo
+   a la vez: una consulta nueva se agrega a ese `Promise.all`, no en fila después.
    Administración tiene «Ver como alumno»: muestra el portal de un alumno real en solo lectura
    (`studentPreviewId` en `academy.js`; `setReadOnlyPreview` corta toda escritura en `authFetch`).
 9. **El plan manda sobre las clases.** Cada alumno tiene su pase en `memberships.plan_name`;
@@ -87,14 +104,15 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    «Mis datos y contraseña». Nombre, teléfono, nivel y notas solo los cambia administración.
    **Cumpleaños:** cada quien (alumno, maestro, administración, encargado) agrega el suyo;
    mientras `profiles.birth_date` esté vacío, su inicio muestra la tarjeta «¿Cuándo cumples
-   años?» (`birthdayPromptCard`). Administración ve «Cumpleaños de <mes>» en su inicio
-   (alumnos activos y equipo) y la columna Cumpleaños en «Completar datos › Maestros y staff»,
+   años?» (`birthdayPromptCard`). El inicio pide **una cosa a la vez** (`homePromptCard`:
+   encuesta, cumpleaños, contacto; nunca junto al aviso de privacidad) y «Ahora no» la guarda
+   7 días. Administración ve «Cumpleaños de <mes>» en su inicio (los que faltan del mes) y la columna Cumpleaños en «Completar datos › Maestros y staff»,
    solo lectura: no se llena por otros.
    Administración carga plan, clase del Dancer/Weekend, pago del mes, apellido y maestros
    en «Completar datos» (ruta `#/datos`, solo en el menú lateral): reemplaza al Excel
    «datos para la academia». Un «Pagó …» ahí registra el pago con método «Antes de la app».
 10. **Cobro mes a mes (migración 012).** La mensualidad de cada mes la crea «Abrir cobros
-   de <mes>» (aviso en Inicio y Pagos de administración, RPC `open_month_memberships`) con
+   de <mes>» (en Pagos de administración, con aviso en su Inicio, RPC `open_month_memberships`) con
    el último plan de cada alumno activo y vencimiento el día `PAYMENT_DUE_DAY` (5, decidido
    por Mariano el 16/11/2026); pasada esa fecha sale «En mora». «Registrar pago» también
    registra la inscripción (Q150, `register_extra_payment`, `payments.concept`) y la promo
@@ -137,7 +155,8 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    el carné QR siguen solo en la demo (`ATTENDANCE_ENABLED`).
    En el inicio del alumno lo pendiente va en una sola línea (`comingSoonStrip`).
    El catálogo muestra «Gestión del catálogo» solo si la academia guardó un rol de equipo en
-   `localStorage['inmotion_catalog_role']`.
+   `localStorage['inmotion_catalog_role']`, y ordena los videos por el nivel y las clases que guardó
+   en `inmotion_catalog_student` (sin nombre ni carné). Las dos claves se borran al cerrar sesión.
 12. **Pasar lista (migración 013).** El maestro pasa lista de sus clases en «Pasar lista»
    (`renderTeacherAttendance`, `CLASS_LIST_ENABLED`); administración ve la última lista de cada
    clase en Asistencia y abre la misma pantalla en la ruta oculta `lista` (`HIDDEN_ROUTES`).
@@ -172,7 +191,14 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - Fechas y opciones válidas están en la tabla `surveys`; los textos, en `SURVEY` de `academy.js`. Si cambia uno, cambia el otro.
 19. **Videos para practicar.** Están en `assets/practica/` y los sirve Vercel, no Supabase Storage, para no gastar la cuota de descarga del plan gratis.
     Antes de agregar uno, comprimirlo (H.264, 720p, CRF 30, `+faststart`; unos 10 MB por minuto) y dejar la carpeta por debajo de 100 MB. Los originales quedan en `assets/videos/`, fuera de git.
-    Van en caché un año (`vercel.json`): para cambiar un video se sube con otro nombre y se actualizan `app.js` y `video-steps.js`.
+    Van en caché un año (`vercel.json`): para cambiar un video se sube con otro nombre y se actualizan `practice-videos.js` y `video-steps.js`.
+    Si el video es de un nivel nuevo, súmalo también en `GROUP_VIDEO_LEVELS` de `practice-videos.js`: de ahí sale «Tu nivel» en el inicio y en el catálogo.
+    `index.html#video=<id>` abre un video directo; «Atrás» lo cierra sin salir del catálogo.
+20. **Accesos (migración 021).** «Accesos» (`admin:accesos`, menú lateral e Inicio de administración) muestra quién ya entró a la app por nivel (`access_overview`) e invita por WhatsApp a quien falta.
+    - A quien nunca ha entrado se le puede crear una contraseña temporal (`admin_reset_password`) que sale en el mensaje; a quien ya entró nunca se le cambia desde aquí. La contraseña no se guarda ni se registra.
+    - `log_access_invite` anota la fecha de la invitación cuando se abre WhatsApp; no sabe si el mensaje se envió.
+    - Sin la 021 la pantalla lo avisa y el resto de la app funciona igual.
+21. **El cartel de inicio (`stageFrame`).** Los cuatro inicios abren con el mismo cartel: saludo, la hora de lo que sigue en grande y los botones que más se usan. Alumnos y encargados llevan los bailarines; maestros y administración, las ondas (`stage--waves`). Debajo van primero los pendientes y lo que más se usa, en filas (`class-row`, `todo-row`), no en tarjetas. Una lista larga muestra lo primero y el resto se abre con «Ver los otros…».
 
 ## Convenciones
 

@@ -60,9 +60,17 @@ let refreshInFlight = null;
 
 function renewSession() {
   if (!refreshInFlight) {
-    refreshInFlight = refreshSession().finally(() => { refreshInFlight = null; });
+    const renewal = refreshSession().finally(() => { if (refreshInFlight === renewal) refreshInFlight = null; });
+    refreshInFlight = renewal;
   }
   return refreshInFlight;
+}
+
+// Sube al entrar y al salir. Una renovación que vuelve después es de la sesión anterior:
+// guardarla reabriría la cuenta de quien ya salió.
+let authEpoch = 0;
+function assertSameSession(epoch) {
+  if (epoch !== authEpoch) throw new Error('La sesión cambió en este dispositivo.');
 }
 
 // En la vista de alumno de administración (ver academy.js) solo se lee: cualquier
@@ -77,6 +85,12 @@ export function setReadOnlyPreview(on) {
 function userError(message) {
   const error = new Error(message);
   error.userMessage = message;
+  return error;
+}
+// Falla de conexión (o tropiezo del servidor), no de la sesión.
+function connectionError() {
+  const error = userError('No hay conexión con In Motion. Revisa tu internet e intenta de nuevo.');
+  error.offline = true;
   return error;
 }
 const SESSION_EXPIRED_MESSAGE = 'Tu sesión venció. Cierra sesión y vuelve a ingresar.';
@@ -94,8 +108,8 @@ async function authFetch(url, options = {}, extraHeaders = {}) {
   if (res.status === 401 && canRenew) {
     try {
       await renewSession();
-    } catch {
-      throw userError(SESSION_EXPIRED_MESSAGE);
+    } catch (err) {
+      throw err.offline ? err : userError(SESSION_EXPIRED_MESSAGE);
     }
     res = await fetch(url, { ...options, headers: getHeaders(extraHeaders) });
   }
@@ -106,6 +120,8 @@ async function authFetch(url, options = {}, extraHeaders = {}) {
  * Limpia todas las memorias intermedias y cachés de usuario al cambiar de sesión
  */
 export function clearLocalAuthCache(purgeStorage = true) {
+  authEpoch += 1;
+  refreshInFlight = null;
   currentAuthToken = null;
   authenticatedProfile = null;
   cardToProfileUuid.clear();
@@ -264,7 +280,8 @@ async function fetchProfileByUserId(userId) {
   // fetch directo, sin authFetch: refreshSession lo llama y se esperaría a sí mismo.
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?user_id=eq.${userId}&select=*`, {
     headers: getHeaders()
-  });
+  }).catch(() => { throw connectionError(); });
+  if (res.status === 429 || res.status >= 500) throw connectionError();
   if (!res.ok) throw new Error(`Error al consultar profiles: ${await res.text() || res.statusText}`);
   const rows = await res.json();
   if (Array.isArray(rows) && rows.length > 0) {
@@ -398,6 +415,7 @@ export async function refreshSession(refreshToken) {
   const stored = getStoredAuthSession();
   const token = refreshToken || stored?.refresh_token;
   if (!token) throw new Error('No hay token de refresco disponible.');
+  const epoch = authEpoch;
 
   const url = `${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`;
   const res = await fetch(url, {
@@ -407,63 +425,86 @@ export async function refreshSession(refreshToken) {
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({ refresh_token: token })
-  });
+  }).catch(() => { throw connectionError(); });
+  assertSameSession(epoch);
 
   if (!res.ok) {
+    // Solo un rechazo de la sesión la borra. Un 429 o un 5xx es un tropiezo del servidor:
+    // cerrar la sesión ahí obligaría a escribir otra vez la contraseña sin motivo.
+    if (![400, 401, 403].includes(res.status)) throw connectionError();
     clearLocalAuthCache(true);
     throw new Error('La sesión remota ha expirado. Es necesario iniciar sesión nuevamente.');
   }
 
+  // Es la misma persona: los mapas de carnés siguen sirviendo a las consultas en curso.
   const session = await res.json();
-  clearLocalAuthCache(false);
+  assertSameSession(epoch);
   saveAuthSession(session);
   setAuthToken(session.access_token);
 
   const profile = await fetchProfileByUserId(session.user.id);
+  assertSameSession(epoch);
   authenticatedProfile = profile;
 
   return { user: session.user, session, profile };
 }
 
 /**
- * Restaura la sesión guardada y recupera el perfil y rol del usuario
+ * Restaura la sesión guardada y recupera el perfil y rol del usuario.
+ * null = no hay sesión o el servidor ya no la acepta. Si lo que falla es la conexión,
+ * lanza un error con offline: true y la sesión sigue guardada en el dispositivo.
  */
 export async function restoreSession() {
   const session = getStoredAuthSession();
   if (!session || !session.access_token) return null;
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (session.expires_at && session.expires_at - nowSec < 60) {
-    if (session.refresh_token) {
-      try {
-        return await refreshSession(session.refresh_token);
-      } catch {
-        return null;
-      }
-    } else {
+  const renew = async () => {
+    if (!session.refresh_token) {
       clearLocalAuthCache(true);
       return null;
     }
-  }
+    try {
+      return await renewSession();
+    } catch (err) {
+      if (err.offline) throw err;
+      return null;
+    }
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (session.expires_at && session.expires_at - nowSec < 60) return renew();
 
   setAuthToken(session.access_token);
+  const epoch = authEpoch;
   try {
     const profile = await fetchProfileByUserId(session.user.id);
+    assertSameSession(epoch);
     authenticatedProfile = profile;
     return { user: session.user, session, profile };
   } catch (err) {
+    if (err.offline) throw err;
+    if (epoch !== authEpoch) return null;
     console.warn('[Supabase] Error al validar sesión guardada:', err.message);
-    if (session.refresh_token) {
-      try {
-        return await refreshSession(session.refresh_token);
-      } catch {
-        clearLocalAuthCache(true);
-        return null;
-      }
-    }
-    clearLocalAuthCache(true);
-    return null;
+    return renew();
   }
+}
+
+/**
+ * Sesión guardada en este dispositivo, sin consultar al servidor. Con el perfil que la app
+ * guardó en la visita anterior deja lista la sesión para abrir de inmediato; la validación
+ * real la hace restoreSession justo después.
+ */
+export function peekStoredSession() {
+  const session = getStoredAuthSession();
+  return session?.access_token && session.user?.id ? session : null;
+}
+
+export function primeStoredSession(profile) {
+  const session = peekStoredSession();
+  if (!session) return false;
+  setAuthToken(session.access_token);
+  authenticatedProfile = profile || null;
+  return true;
 }
 
 /**
@@ -536,12 +577,13 @@ export async function getProfileUuidByCard(cardNumber) {
  * No inventa planes, niveles, precios ni estados.
  */
 export async function fetchRemoteStudents() {
-  const cards = await db.get('cards', 'select=student_id,card_number,qr_code,is_active');
+  const [cards, profiles, enrollments, memberships] = await Promise.all([
+    db.get('cards', 'select=student_id,card_number,qr_code,is_active'),
+    db.get('profiles', 'select=*'),
+    db.get('enrollments', 'select=*&status=eq.active'),
+    db.getAll('memberships', 'select=*&order=id.asc')
+  ]);
   if (!Array.isArray(cards) || cards.length === 0) return [];
-
-  const profiles = await db.get('profiles', 'select=*');
-  const enrollments = await db.get('enrollments', 'select=*&status=eq.active');
-  const memberships = await db.getAll('memberships', 'select=*&order=id.asc');
 
   const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
   const studentMembershipsMap = new Map();
@@ -659,14 +701,38 @@ export async function resetStudentPassword(studentCardId) {
   if (!studentUuid) {
     throw new Error(`No se encontró registro remoto para el alumno ${studentCardId}`);
   }
+  return resetPasswordForProfile(studentUuid);
+}
+
+/** Pone una contraseña temporal a un alumno, encargado o maestro y la devuelve para compartirla. */
+export async function resetPasswordForProfile(profileId) {
   try {
-    return await db.rpc('admin_reset_password', { p_profile_id: studentUuid });
+    return await db.rpc('admin_reset_password', { p_profile_id: profileId });
   } catch (err) {
     if (/admin_reset_password/.test(err.message) && /Could not find|404/.test(err.message)) {
       throw new Error('Falta ejecutar en Supabase la migración 011_reiniciar_contrasena.sql.');
     }
     throw new Error(err.message.replace(/^Error en RPC admin_reset_password: /, ''));
   }
+}
+
+/** Solo administración: quién tiene cuenta, cuándo entró por última vez y si ya se le invitó (migración 021). */
+export async function fetchAccessOverview() {
+  const rows = await db.rpcAll('access_overview', {});
+  return (rows || []).map((row) => ({
+    profileId: row.profile_id,
+    role: row.role,
+    hasLogin: Boolean(row.has_login),
+    loginPhone: row.login_phone || '',
+    lastSeenAt: row.last_seen_at || null,
+    lastInvitedAt: row.last_invited_at || null,
+    inviteCount: Number(row.invite_count) || 0
+  }));
+}
+
+/** Anota que se abrió WhatsApp con la invitación de esta persona. */
+export async function logAccessInvite(profileId) {
+  return db.rpc('log_access_invite', { p_profile_id: profileId });
 }
 
 /**
@@ -784,8 +850,12 @@ export async function deleteRemoteAttendance({ studentCardId, classId, sessionDa
 /**
  * Consulta el historial de asistencia en Supabase
  */
-export async function fetchRemoteAttendance() {
-  const rows = await db.getAll('attendances', `select=id,student_id,recorded_at,class_sessions!inner(class_id,session_date)&class_sessions.session_date=gte.${attendanceWindowStart()}&order=id.asc`);
+export async function fetchRemoteAttendance(cardsReady = null) {
+  // cardsReady: la carga de alumnos y listas, que llena el mapa de carnés que se usa abajo.
+  const [rows] = await Promise.all([
+    db.getAll('attendances', `select=id,student_id,recorded_at,class_sessions!inner(class_id,session_date)&class_sessions.session_date=gte.${attendanceWindowStart()}&order=id.asc`),
+    cardsReady
+  ]);
   if (!Array.isArray(rows)) return [];
 
   const log = [];
@@ -846,7 +916,7 @@ export async function fetchRemoteSessions() {
  * Canciones pedidas (Rockola, migración 013). El maestro y administración las leen con
  * class_song_requests; el alumno lee las suyas directo de la tabla. null = sin tabla.
  */
-export async function fetchSongRequests(role) {
+export async function fetchSongRequests(role, cardsReady = null) {
   try {
     if (role === 'teacher' || role === 'admin') {
       const rows = await db.rpc('class_song_requests', {});
@@ -855,7 +925,7 @@ export async function fetchSongRequests(role) {
         song: r.song || '', artist: r.artist || '', moodId: r.mood_id, status: r.status, liked: Boolean(r.liked), createdAt: r.created_at
       }));
     }
-    const rows = await db.get('song_requests', 'select=*&order=created_at.desc');
+    const [rows] = await Promise.all([db.get('song_requests', 'select=*&order=created_at.desc'), cardsReady]);
     return (rows || []).map((r) => ({
       id: r.id, classId: r.class_id, studentId: profileUuidToCard.get(r.student_id) || null, song: r.song || '', artist: r.artist || '',
       moodId: r.mood_id, status: r.status, liked: Boolean(r.liked), createdAt: r.created_at
@@ -943,10 +1013,14 @@ function withMigrationHint(err) {
 }
 
 /** Inscripción y otros cobros que no son la mensualidad. */
-export async function fetchRemoteExtraPayments(students = []) {
+export async function fetchRemoteExtraPayments(studentsSource = []) {
   let rows;
+  let students;
   try {
-    rows = await db.getAll('payments', 'concept=neq.mensualidad&select=*&order=recorded_at.desc,id.asc');
+    [rows, students] = await Promise.all([
+      db.getAll('payments', 'concept=neq.mensualidad&select=*&order=recorded_at.desc,id.asc'),
+      studentsSource
+    ]);
   } catch {
     return []; // Sin la migración 012 la columna no existe: no hay otros cobros.
   }
@@ -1070,14 +1144,15 @@ export async function fetchRemoteMemberships() {
  * Recupera el listado de pagos y obligaciones en Supabase,
  * conciliando membresías con pagos confirmados sin inventar cuotas ni vencimientos.
  *
- * @param {Array} [students=[]] Listado de alumnos en memoria para resolver nombres y carnés
+ * @param {Array|Promise<Array>} [studentsSource=[]] Alumnos (o su carga en curso) para resolver nombres y carnés
  * @returns {Promise<Array>} Listado conciliado de pagos y obligaciones
  */
-export async function fetchRemotePayments(students = []) {
+export async function fetchRemotePayments(studentsSource = []) {
   // Supabase corta cada respuesta en 1000 filas: se pagina con un orden estable.
-  const [rows, membershipRows] = await Promise.all([
+  const [rows, membershipRows, students] = await Promise.all([
     db.getAll('payments', 'select=*&order=recorded_at.asc,id.asc'),
-    db.getAll('memberships', 'select=*&order=created_at.desc,id.asc')
+    db.getAll('memberships', 'select=*&order=created_at.desc,id.asc'),
+    studentsSource
   ]);
 
   const cardFor = (uuid) => profileUuidToCard.get(uuid) || students.find((s) => s.profileId === uuid)?.id;

@@ -11,7 +11,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   overflow: hidden;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
   color: #f1f5f9;
   display: flex;
   flex-direction: column;
@@ -129,10 +129,10 @@
 }
 
 .dance-status-badge--mirror {
-  background: rgba(237, 38, 48, 0.25);
+  background: rgba(226, 12, 20, 0.25);
   color: #ff8589;
-  border: 1px solid rgba(237, 38, 48, 0.6);
-  box-shadow: 0 0 14px rgba(237, 38, 48, 0.3);
+  border: 1px solid rgba(226, 12, 20, 0.6);
+  box-shadow: 0 0 14px rgba(226, 12, 20, 0.3);
 }
 
 .dance-status-badge--loop {
@@ -157,6 +157,8 @@
 /* Botón flotante para salir de pantalla completa */
 .dance-fs-close-btn {
   display: none;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 4px;
   background: rgba(255, 255, 255, 0.15);
@@ -175,8 +177,8 @@
 }
 
 .dance-fs-close-btn:hover {
-  background: #ed2630;
-  border-color: #ed2630;
+  background: #e20c14;
+  border-color: #e20c14;
   color: #fff;
 }
 
@@ -237,7 +239,7 @@
   top: 0;
   left: 0;
   height: 100%;
-  background: #ed2630;
+  background: #e20c14;
   border-radius: 9999px;
   pointer-events: none;
   width: 0%;
@@ -367,7 +369,7 @@
 }
 
 .dance-btn:focus-visible {
-  outline: 2px solid #ed2630;
+  outline: 2px solid #e20c14;
   outline-offset: 2px;
 }
 
@@ -377,10 +379,10 @@
 }
 
 .dance-btn--primary {
-  background: #ed2630;
-  border-color: #ed2630;
+  background: #e20c14;
+  border-color: #e20c14;
   color: #fff;
-  box-shadow: 0 0 12px rgba(237, 38, 48, 0.35);
+  box-shadow: 0 0 12px rgba(226, 12, 20, 0.35);
 }
 
 .dance-btn--primary:hover {
@@ -390,10 +392,10 @@
 
 /* Botón MODO ESPEJO especial */
 .dance-btn--mirror.is-active {
-  background: rgba(237, 38, 48, 0.2);
-  border-color: #ed2630;
+  background: rgba(226, 12, 20, 0.2);
+  border-color: #e20c14;
   color: #ff8589;
-  box-shadow: 0 0 14px rgba(237, 38, 48, 0.35);
+  box-shadow: 0 0 14px rgba(226, 12, 20, 0.35);
 }
 
 /* Botón BUCLE especial */
@@ -431,9 +433,9 @@
 }
 
 .dance-speed-btn.is-active {
-  background: #ed2630;
+  background: #e20c14;
   color: #fff;
-  box-shadow: 0 0 10px rgba(237, 38, 48, 0.4);
+  box-shadow: 0 0 10px rgba(226, 12, 20, 0.4);
 }
 
 /* Fila 2: Centro de Bucle A-B (Panel de repetición) */
@@ -503,8 +505,8 @@
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  background: rgba(237, 38, 48, 0.1);
-  border: 1px solid rgba(237, 38, 48, 0.25);
+  background: rgba(226, 12, 20, 0.1);
+  border: 1px solid rgba(226, 12, 20, 0.25);
   border-radius: 9999px;
   font-size: 11px;
   font-weight: 600;
@@ -636,7 +638,8 @@ body.dance-fs-locked {
 }
 
 /* Ocultar barra superior del modal y notas inferiores en pantalla completa */
-#videoModal.has-fullscreen-player .modal-panel > div:first-child {
+#videoModal.has-fullscreen-player .modal-panel > .modal-head,
+#videoModal.has-fullscreen-player .modal-panel > .modal-nav {
   display: none !important;
 }
 
@@ -649,7 +652,7 @@ body.dance-fs-locked {
   flex-direction: column !important;
 }
 
-#videoModal.has-fullscreen-player #modalBody > div.relative:first-child {
+#videoModal.has-fullscreen-player #modalBody > .modal-player {
   margin: 0 !important;
   border-radius: 0 !important;
   border: none !important;
@@ -712,6 +715,26 @@ body.dance-fs-locked {
   max-height: 100% !important;
   object-fit: contain !important;
   background: #000 !important;
+}
+
+/* Teléfono en vertical: el video va entre el título y los controles, para que no tapen los pies.
+   Cuando los controles se esconden, crece hasta abajo. */
+@media (orientation: portrait) {
+  .dance-player.is-fullscreen .dance-video,
+  .dance-player:fullscreen .dance-video,
+  .dance-player:-webkit-full-screen .dance-video {
+    align-self: flex-start !important;
+    height: calc(100% - 68px - env(safe-area-inset-top, 0px) - var(--hud-height, 0px)) !important;
+    margin-top: calc(68px + env(safe-area-inset-top, 0px)) !important;
+    object-position: 50% 0 !important;
+    transition: height 0.28s ease;
+  }
+
+  .dance-player.is-fullscreen.is-hud-hidden .dance-video,
+  .dance-player:fullscreen.is-hud-hidden .dance-video,
+  .dance-player:-webkit-full-screen.is-hud-hidden .dance-video {
+    height: calc(100% - 68px - env(safe-area-inset-top, 0px)) !important;
+  }
 }
 
 /* Top HUD flotante con degradado suave */
@@ -896,13 +919,13 @@ body.dance-fs-locked {
 }
 
 .dance-step-chip:focus-visible {
-  outline: 2px solid #ed2630;
+  outline: 2px solid #e20c14;
   outline-offset: 2px;
 }
 
 .dance-step-chip.is-current {
-  background: rgba(237, 38, 48, 0.18);
-  border-color: rgba(237, 38, 48, 0.6);
+  background: rgba(226, 12, 20, 0.18);
+  border-color: rgba(226, 12, 20, 0.6);
   color: #fff;
 }
 
@@ -945,4 +968,28 @@ body.dance-fs-locked {
 .dance-step-chip[hidden],
 .dance-steps-head [hidden] {
   display: none !important;
+}
+
+/* ==============================================================================
+   Dentro del video abierto (24/12/2026): los pasos van antes que el bucle A-B, que es lo
+   que menos se usa, y en el teléfono los botones caben en dos filas.
+   ============================================================================== */
+/* Recibe el foco al abrir el video, pero no es un botón: sin marco. */
+.dance-player:focus-visible { outline: none; }
+.modal-player .dance-player { border: 0; border-radius: 0; box-shadow: none; background: #0b0b0c; }
+.dance-player:not(.is-fullscreen) .dance-controls-panel { background: #0b0b0c; }
+.dance-player:not(.is-fullscreen) .dance-steps-panel { order: 1; }
+.dance-player:not(.is-fullscreen) .dance-loop-panel { order: 2; }
+.dance-player:not(.is-fullscreen) .dance-tags-row { order: 3; }
+.dance-player:not(.is-fullscreen) .dance-shortcuts-hint { order: 4; }
+
+@media (max-width: 640px) {
+  .dance-player:not(.is-fullscreen) .dance-controls-panel { padding: 10px 0 0; }
+  .dance-player:not(.is-fullscreen) .dance-controls-row { gap: 8px 6px; justify-content: flex-start; }
+  .dance-player:not(.is-fullscreen) .dance-controls-row > .dance-controls-group { display: contents; }
+  .dance-player:not(.is-fullscreen) .dance-controls-row .dance-btn { padding: 0 9px; }
+  .dance-player:not(.is-fullscreen) .dance-speed-label { display: none; }
+  .dance-player:not(.is-fullscreen) .dance-btn--mirror { margin-left: auto; }
+  .dance-player:not(.is-fullscreen) .dance-speed-group { order: 5; flex: 1 0 100%; }
+  .dance-player:not(.is-fullscreen) .dance-speed-group .dance-speed-btn { flex: 1; font-size: 13px; }
 }

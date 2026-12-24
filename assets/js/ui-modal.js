@@ -2,6 +2,7 @@ import { formatDisplayDate, getDriveFileId } from './video-model.js';
 import { isVideoSaved, toggleSavedVideo, addRecentVideo } from './storage.js';
 import { createDancePlayer } from './dance-player.js';
 import { getStepsForVideoUrl } from './video-steps.js';
+import { paintSaveButton, shortLevel, shortTitle } from './ui-cards.js';
 import { track, trackVideo } from './analytics.js';
 
 /**
@@ -27,39 +28,18 @@ function isDirectMediaUrl(url) {
 }
 
 /**
- * @param {string} text
- * @param {string} className
- * @returns {HTMLElement}
+ * @param {string} url
+ * @param {string} label
+ * @returns {HTMLAnchorElement}
  */
-function buildMetaRow(text, className = 'text-sm text-slate-400') {
-  const p = document.createElement('p');
-  p.className = className;
-  p.textContent = text;
-  return p;
-}
-
-/**
- * @param {string[]} tags
- * @returns {HTMLElement}
- */
-function buildTagGroup(tags) {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'mt-4 flex flex-wrap gap-2';
-
-  if (!Array.isArray(tags) || !tags.length) {
-    wrapper.appendChild(buildMetaRow('No hay etiquetas disponibles.', 'text-sm italic text-slate-500'));
-    return wrapper;
-  }
-
-  tags.forEach((tag) => {
-    const chip = document.createElement('span');
-    chip.className =
-      'inline-flex items-center rounded-full bg-primary/10 border border-primary/20 px-3 py-1 text-xs font-semibold text-primary/90';
-    chip.textContent = tag;
-    wrapper.appendChild(chip);
-  });
-
-  return wrapper;
+function externalLink(url, label) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noreferrer noopener';
+  link.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>';
+  link.append(label);
+  return link;
 }
 
 /**
@@ -70,10 +50,12 @@ function buildTagGroup(tags) {
  */
 function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
   const playerWrap = document.createElement('div');
-  playerWrap.className = 'relative mb-5 overflow-hidden rounded-xl border border-white/10 bg-black';
+  playerWrap.className = 'modal-player';
 
   if (!videoUrl) {
-    const fallback = buildMetaRow('No se proporcionó URL del video para esta entrada.', 'p-4 text-sm text-slate-400');
+    const fallback = document.createElement('p');
+    fallback.className = 'note';
+    fallback.textContent = 'Este video todavía no tiene archivo.';
     playerWrap.appendChild(fallback);
     return playerWrap;
   }
@@ -151,7 +133,6 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
   if (drivePreviewUrl) {
     const iframe = document.createElement('iframe');
     iframe.src = drivePreviewUrl;
-    iframe.className = 'aspect-video w-full';
     iframe.allow = 'autoplay; encrypted-media; fullscreen';
     iframe.allowFullscreen = true;
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
@@ -159,37 +140,15 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
 
     playerWrap.appendChild(iframe);
 
-    // Banner informativo sobre modo espejo y bucle
-    const notice = document.createElement('div');
-    notice.className =
-      'flex items-center gap-2 border-t border-white/10 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 w-full';
-    notice.innerHTML =
-      '<span class="material-symbols-outlined text-base text-amber-400">tips_and_updates</span><span>Para activar el <strong>Modo Espejo</strong> y <strong>Bucle A-B</strong>, aloja el video en <strong>Supabase Storage</strong> o URL directa .mp4.</span>';
-    playerWrap.appendChild(notice);
-
-    const link = document.createElement('a');
-    link.href = videoUrl;
-    link.target = '_blank';
-    link.rel = 'noreferrer noopener';
-    link.className =
-      'inline-flex items-center gap-2 border-t border-white/10 bg-white/5 px-4 py-2.5 text-sm font-semibold text-primary hover:text-white transition-colors w-full';
-    link.innerHTML =
-      '<span class="material-symbols-outlined text-base">open_in_new</span><span>Abrir video original en Google Drive</span>';
-    playerWrap.appendChild(link);
+    const notice = document.createElement('p');
+    notice.className = 'note note--warn';
+    notice.textContent = 'Este video está en Google Drive: aquí no funcionan el modo espejo ni el bucle A-B.';
+    playerWrap.append(notice, externalLink(videoUrl, 'Abrir el original en Google Drive'));
 
     return playerWrap;
   }
 
-  const external = document.createElement('a');
-  external.href = videoUrl;
-  external.target = '_blank';
-  external.rel = 'noreferrer noopener';
-  external.className =
-    'inline-flex items-center gap-2 p-4 text-sm font-semibold text-primary hover:text-white transition-colors';
-  external.innerHTML =
-    '<span class="material-symbols-outlined text-base">open_in_new</span><span>Abrir enlace del video en una nueva pestaña</span>';
-  playerWrap.appendChild(external);
-
+  playerWrap.appendChild(externalLink(videoUrl, 'Abrir el video en otra pestaña'));
   return playerWrap;
 }
 
@@ -203,7 +162,7 @@ const FOCUSABLE_SELECTOR =
 export function createVideoModal(modalElement, { onSaveToggle, getSearchText } = {}) {
   const modalBody = modalElement.querySelector('#modalBody');
   const modalTitle = modalElement.querySelector('#modalTitle');
-  const modalPosition = modalElement.querySelector('#modalPosition');
+  const modalSubtitle = modalElement.querySelector('#modalSubtitle');
   const modalNavCounter = modalElement.querySelector('#modalNavCounter');
   const modalPrevBtn = modalElement.querySelector('#modalPrevBtn');
   const modalNextBtn = modalElement.querySelector('#modalNextBtn');
@@ -281,12 +240,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
    */
   function updateModalSaveButton(isSaved) {
     if (!modalSaveBtn) return;
-    modalSaveBtn.setAttribute('aria-label', isSaved ? 'Quitar de guardados' : 'Guardar video');
-    modalSaveBtn.setAttribute('title', isSaved ? 'Quitar de guardados' : 'Guardar video');
-    modalSaveBtn.setAttribute('aria-pressed', isSaved ? 'true' : 'false');
-    modalSaveBtn.innerHTML = `<span class="material-symbols-outlined text-xl transition-colors ${
-      isSaved ? 'text-primary' : 'text-slate-300'
-    }" style="font-variation-settings: 'FILL' ${isSaved ? 1 : 0}">bookmark</span>`;
+    paintSaveButton(modalSaveBtn, isSaved);
   }
 
   /**
@@ -314,17 +268,16 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     track('video_open', openProps);
 
     if (modalTitle) {
-      modalTitle.textContent = record.step_name;
+      modalTitle.textContent = shortTitle(record);
+    }
+    if (modalSubtitle) {
+      modalSubtitle.textContent = [record.level !== 'Unspecified' ? shortLevel(record.level) : '', formatDisplayDate(record.parsedDate, record.date)].filter(Boolean).join(' · ');
     }
 
     const total = navigationList.length;
     const currentNum = currentIndex + 1;
     const positionText = total > 1 ? `${currentNum} de ${total}` : '';
 
-    if (modalPosition) {
-      modalPosition.textContent = positionText;
-      modalPosition.classList.toggle('hidden', total <= 1);
-    }
     if (modalNavCounter) {
       modalNavCounter.textContent = positionText;
     }
@@ -352,55 +305,16 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
       )
     );
 
-    // Metadata pills
-    const metaContainer = document.createElement('div');
-    metaContainer.className = 'flex flex-wrap items-center gap-2 text-sm text-slate-300 mb-3';
-
-    const dateSpan = document.createElement('span');
-    dateSpan.className = 'inline-flex items-center gap-1 text-slate-400 text-xs';
-    dateSpan.innerHTML = `<span class="material-symbols-outlined text-sm">calendar_today</span> ${formatDisplayDate(
-      record.parsedDate,
-      record.date
-    )}`;
-    metaContainer.appendChild(dateSpan);
-
-    if (record.style && record.style !== 'Unspecified') {
-      const styleBadge = document.createElement('span');
-      styleBadge.className = 'rounded bg-white/10 px-2 py-0.5 text-xs font-semibold text-white';
-      styleBadge.textContent = record.style;
-      metaContainer.appendChild(styleBadge);
+    if (record.notes?.trim()) {
+      const notes = document.createElement('div');
+      notes.className = 'modal-notes';
+      const heading = document.createElement('h3');
+      heading.textContent = 'Para practicar';
+      const text = document.createElement('p');
+      text.textContent = record.notes.trim();
+      notes.append(heading, text);
+      modalBody.appendChild(notes);
     }
-
-    if (record.level && record.level !== 'Unspecified') {
-      const levelBadge = document.createElement('span');
-      levelBadge.className =
-        'rounded bg-primary/20 border border-primary/30 px-2 py-0.5 text-xs font-semibold text-primary';
-      levelBadge.textContent = record.level;
-      metaContainer.appendChild(levelBadge);
-    }
-
-    modalBody.appendChild(metaContainer);
-
-    // Practice Notes Section (prominently labeled "Para practicar")
-    const notesBox = document.createElement('div');
-    notesBox.className = 'mt-4 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4';
-
-    const notesHeader = document.createElement('div');
-    notesHeader.className =
-      'flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-400 mb-2';
-    notesHeader.innerHTML =
-      '<span class="material-symbols-outlined text-base">edit_note</span><span>Para practicar · Notas de la clase</span>';
-
-    const notesContent = document.createElement('p');
-    notesContent.className = 'whitespace-pre-wrap text-sm text-slate-200 leading-relaxed';
-    notesContent.textContent =
-      record.notes && record.notes.trim() ? record.notes : 'Sin notas adicionales para esta clase.';
-
-    notesBox.append(notesHeader, notesContent);
-    modalBody.appendChild(notesBox);
-
-    // Tags
-    modalBody.appendChild(buildTagGroup(record.tags));
   }
 
   /**
@@ -412,6 +326,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
       currentIndex = newIndex;
       openSource = 'prev_next';
       renderRecord(navigationList[currentIndex]);
+      history.replaceState(history.state, '', videoHash(navigationList[currentIndex]));
     }
   }
 
@@ -496,6 +411,27 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     }
   }
 
+  /** @param {import('./video-model.js').VideoRecord} record */
+  function videoHash(record) {
+    return `#video=${encodeURIComponent(record.stableId || record.id)}`;
+  }
+
+  // Abrir un video deja una entrada en el historial: «Atrás» cierra el video en lugar de
+  // sacar a la persona del catálogo. Los botones de cerrar regresan por ese mismo camino.
+  function requestClose() {
+    if (!isOpen) return;
+    if (history.state?.catalogVideo) {
+      history.back();
+      return;
+    }
+    history.replaceState(null, '', location.pathname + location.search);
+    close();
+  }
+
+  window.addEventListener('popstate', () => {
+    if (isOpen && !history.state?.catalogVideo) close();
+  });
+
   function close() {
     if (!isOpen) return;
 
@@ -503,7 +439,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     isOpen = false;
     currentRecord = null;
     modalElement.classList.add('hidden');
-    modalElement.classList.remove('flex', 'is-open');
+    modalElement.classList.remove('is-open');
     modalElement.setAttribute('aria-hidden', 'true');
     setBackgroundInert(false);
     document.body.classList.remove('modal-open');
@@ -515,8 +451,10 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   /**
    * @param {import('./video-model.js').VideoRecord} record
    * @param {import('./video-model.js').VideoRecord[]} [recordsList=[]]
+   * @param {{ source?: 'card' | 'featured' | 'link' }} [options] link: se llegó con #video=… y
+   *   «Atrás» debe volver a la pantalla anterior, no al catálogo.
    */
-  function open(record, recordsList = []) {
+  function open(record, recordsList = [], { source = 'card' } = {}) {
     lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     // Freeze the current list for modal navigation
@@ -524,15 +462,16 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     const targetId = record.stableId || record.id;
     const foundIndex = navigationList.findIndex((r) => (r.stableId || r.id) === targetId);
     currentIndex = foundIndex !== -1 ? foundIndex : 0;
-    openSource = 'card';
+    openSource = source;
 
     renderRecord(navigationList[currentIndex]);
 
     modalElement.classList.remove('hidden');
-    modalElement.classList.add('flex', 'is-open');
+    modalElement.classList.add('is-open');
     modalElement.setAttribute('aria-hidden', 'false');
     document.body.classList.add('modal-open');
     isOpen = true;
+    if (source !== 'link') history.pushState({ catalogVideo: true }, '', videoHash(navigationList[currentIndex]));
 
     const firstInBody = modalBody.querySelector(FOCUSABLE_SELECTOR);
     const initialFocus = firstInBody || closeButton || modalElement;
@@ -556,12 +495,12 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     }
   });
 
-  closeButton?.addEventListener('click', close);
-  backdrop?.addEventListener('click', close);
+  closeButton?.addEventListener('click', requestClose);
+  backdrop?.addEventListener('click', requestClose);
 
   modalElement.addEventListener('click', (event) => {
     if (event.target === modalElement) {
-      close();
+      requestClose();
     }
   });
 
@@ -571,7 +510,8 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     if (event.key === 'Tab') {
       trapModalTab(event);
     } else if (event.key === 'Escape') {
-      close();
+      // En pantalla completa, Escape sale de ella (dance-player.js); el video sigue abierto.
+      if (!modalElement.classList.contains('has-fullscreen-player')) requestClose();
     } else if (event.key === 'ArrowLeft') {
       if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
       if (currentIndex > 0) {

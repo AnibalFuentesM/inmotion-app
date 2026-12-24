@@ -32,11 +32,33 @@
       swap('link[rel="icon"]', './assets/icons/navidad/icon-192.png');
     })();
   </script>
+  <script>
+    // Quien ya tiene la sesión guardada no ve el formulario mientras carga: la cortina de la
+    // intro espera al portal (finishIntro en academy.js). Una vez por semana trae el logo
+    // animado ("full"); las demás aperturas, el logo quieto y sin espera ("quick").
+    (function () {
+      var root = document.documentElement;
+      if (root.dataset.mode !== 'login') return;
+      try {
+        if (!localStorage.getItem('inmotion_supabase_auth_session')) return;
+        var seen = Date.now() - Date.parse(localStorage.getItem('inmotion_intro_day'));
+        root.dataset.boot = seen >= 0 && seen < 7 * 24 * 3600 * 1000 ? 'quick' : 'full';
+        if (root.dataset.boot === 'full') localStorage.setItem('inmotion_intro_day', new Date().toISOString());
+        // Red de seguridad: si algo falla al cargar, la cortina se abre igual.
+        setTimeout(function () { delete root.dataset.boot; }, 25000);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://qwjlixqtbcchyiwynfmv.supabase.co" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./assets/css/academy.css" />
   <link rel="stylesheet" href="./assets/css/academy-theme.css" />
+  <!-- Los tres módulos se piden a la vez; sin esto, supabase.js y analytics.js esperan a que academy.js termine de bajar. -->
+  <link rel="modulepreload" href="./assets/js/academy.js" />
+  <link rel="modulepreload" href="./assets/js/supabase.js" />
+  <link rel="modulepreload" href="./assets/js/analytics.js" />
 </head>
 <body>
   <div class="intro" id="intro" aria-hidden="true">
@@ -70,8 +92,9 @@
       </svg>
       <img class="xm-intro-deco" alt="" />
     </div>
-    <span>Tu academia en movimiento</span>
+    <span id="introHint">Tu academia en movimiento</span>
   </div>
+  <script>window.inmotionIntroAt = performance.now();</script>
 
   <section class="access" id="accessView" aria-labelledby="accessTitle">
     <div class="access-grid" aria-hidden="true"></div>
@@ -114,12 +137,12 @@
       <form class="access-login" id="accessLoginForm" data-login-only novalidate>
         <label class="field">
           <span>Número de teléfono</span>
-          <input type="text" name="login" required autocomplete="username" inputmode="tel" placeholder="5555-1234" />
+          <input type="text" name="login" required autocomplete="username" inputmode="tel" enterkeyhint="next" placeholder="5555-1234" />
         </label>
         <div class="field">
           <label for="accessLoginPassword">Contraseña</label>
           <div class="password-field">
-            <input id="accessLoginPassword" type="password" name="password" required autocomplete="current-password" />
+            <input id="accessLoginPassword" type="password" name="password" required autocomplete="current-password" enterkeyhint="go" />
             <button type="button" class="password-toggle" aria-pressed="false" aria-label="Mostrar contraseña" aria-controls="accessLoginPassword">
               <svg class="icon-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.8" /></svg>
               <svg class="icon-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10 10a2.83 2.83 0 0 0 4 4" /><path d="M9.9 6.2A10.2 10.2 0 0 1 12 6c6 0 9.5 6 9.5 6a16.8 16.8 0 0 1-3.6 4.4" /><path d="M6.6 7.4C4.1 9.1 2.5 12 2.5 12s3.5 6 9.5 6c1.6 0 3-.4 4.3-1" /></svg>
@@ -128,8 +151,15 @@
         </div>
         <p class="access-login-error" id="accessLoginError" role="alert"></p>
         <button class="access-plan-link" type="submit" id="accessLoginSubmit">Ingresar <span aria-hidden="true">↗</span></button>
-        <p class="access-login-help">¿No tienes cuenta u olvidaste tu contraseña? Pídela en recepción. El equipo también puede ingresar con su correo.</p>
+        <div class="access-help">
+          <p><strong>¿Primera vez o no puedes entrar?</strong> Tu usuario es tu número de teléfono. Escríbenos y te mandamos una contraseña.</p>
+          <a class="access-help-link" id="accessHelpLink" href="#" target="_blank" rel="noopener">Pedir ayuda por WhatsApp</a>
+        </div>
       </form>
+      <div class="access-login" id="accessOffline" data-login-only hidden>
+        <p class="access-copy"><strong>No hay conexión.</strong> Tu sesión sigue guardada en este teléfono: no necesitas escribir tu contraseña otra vez.</p>
+        <button class="access-plan-link" type="button">Reintentar <span aria-hidden="true">↻</span></button>
+      </div>
       <form class="access-login" id="accessNewPasswordForm" data-login-only hidden novalidate>
         <p class="access-copy"><strong id="accessNewPasswordGreeting">Hola.</strong> Es tu primer ingreso: crea una contraseña que solo tú conozcas. La que te enviamos por WhatsApp deja de funcionar.</p>
         <div class="field">
@@ -182,7 +212,7 @@
       <p class="made-by">Creado por <a href="https://www.sagepoint-analytics.com/" target="_blank" rel="noopener noreferrer">Sagepoint Analytics</a></p>
     </div>
     <aside class="access-poster" aria-hidden="true">
-      <img class="access-photo" src="./assets/acceso-bailarines.webp" alt="" />
+      <img class="access-photo" src="./assets/acceso-bailarines.webp" alt="" loading="lazy" />
       <p>Guatemala<br />2026</p>
     </aside>
   </section>
