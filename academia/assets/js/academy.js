@@ -5030,6 +5030,10 @@ function academyDataRow(student) {
   `;
 }
 
+// De 20 en 20: con todos los alumnos a la vez, en el teléfono eran más de 30 pantallas.
+const ACADEMY_DATA_STEP = 20;
+let academyDataShown = ACADEMY_DATA_STEP;
+
 function academyDataRows() {
   const list = academyDataList();
   if (!list.length) {
@@ -5037,7 +5041,11 @@ function academyDataRows() {
       ? '<tr><td colspan="5"><div class="empty-state"><strong>Todos tienen plan</strong>No queda ningún alumno activo sin plan. Mira «Todos» para cambiar otro dato.</div></td></tr>'
       : '<tr><td colspan="5"><div class="empty-state"><strong>Sin coincidencias</strong>Revisa el filtro o el nombre que buscaste.</div></td></tr>';
   }
-  return list.map(academyDataRow).join('');
+  // Una fila con cambios sin guardar nunca queda escondida: «Guardar todo» también la guarda.
+  const shown = list.reduce((last, student, index) => (academyDataDrafts.has(student.id) ? Math.max(last, index + 1) : last), academyDataShown);
+  const rest = list.length - shown;
+  return list.slice(0, shown).map(academyDataRow).join('')
+    + (rest > 0 ? `<tr class="more-row"><td colspan="5"><button class="button button--light" type="button" data-dd-more>Ver ${Math.min(rest, ACADEMY_DATA_STEP)} más <span class="payment-meta">de ${rest}</span></button></td></tr>` : '');
 }
 
 function academyDataSuggestable() {
@@ -10749,7 +10757,12 @@ function handleContentClick(event) {
     return renderApp();
   }
   const ddFilter = find('[data-dd-filter]');
+  if (find('[data-dd-more]')) {
+    academyDataShown += ACADEMY_DATA_STEP;
+    return refreshAcademyDataView();
+  }
   if (ddFilter) {
+    academyDataShown = ACADEMY_DATA_STEP;
     academyDataFilter = ddFilter.dataset.ddFilter;
     elements.content.querySelectorAll('[data-dd-filter]').forEach((chip) => {
       chip.classList.toggle('is-active', chip === ddFilter);
@@ -11293,12 +11306,20 @@ function finishIntro() {
   if (document.documentElement.dataset.boot) document.querySelector('#intro')?.classList.add('is-leaving');
 }
 
+let entryTimer = 0;
 function enterAuthenticatedApp() {
   const route = window.location.hash.replace('#/', '') || 'inicio';
-  window.setTimeout(() => {
+  entryTimer = window.setTimeout(() => {
     enterDemo(activeRole, route);
     finishIntro();
   }, introTimeLeft());
+}
+
+// El servidor puede rechazar la sesión mientras la intro todavía tapa la pantalla: sin
+// cancelar la entrada pendiente, el portal se abriría después encima del acceso.
+function cancelPendingEntry() {
+  window.clearTimeout(entryTimer);
+  window.setTimeout(finishIntro, introTimeLeft());
 }
 
 // El catálogo de videos (raíz del sitio) no carga Supabase: solo lee este rol para
@@ -11789,8 +11810,10 @@ async function refreshAfterSnapshot() {
       // Cambió su rol o administración le reinició la contraseña: se vuelve a entrar completo.
       await stopAnalytics({ logout: false });
       await applyAuthenticatedSession(session, { restored: true });
-      if (mustChangePassword(session.user, session.profile)) showNewPasswordStep(session.profile.first_name);
-      else enterDemo(activeRole, 'inicio');
+      if (mustChangePassword(session.user, session.profile)) {
+        cancelPendingEntry();
+        showNewPasswordStep(session.profile.first_name);
+      } else enterDemo(activeRole, 'inicio');
       return;
     }
     authenticatedUser = session.user;
@@ -11819,6 +11842,7 @@ function renderWhenIdle() {
 
 // La sesión guardada ya no sirve: vuelve al acceso con el teléfono puesto y el motivo.
 function expireToLogin() {
+  cancelPendingEntry();
   const email = String(authenticatedUser?.email || '');
   const phone = email.match(/^502(\d{4})(\d{4})@/);
   const userId = authenticatedUser?.id;
