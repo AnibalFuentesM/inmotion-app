@@ -8,7 +8,7 @@
 :root {
   --paper: #ffffff;
   --mist: #f6f7f9;
-  --muted: #6b6e76;
+  --muted: #62656d;
   --line: #eeeff2;
   /* Un solo rojo desde el 16/09/2026: el acento de accion se alineo al rojo de
      marca. Las dos variables se conservan por si alguna vez vuelven a separarse. */
@@ -714,10 +714,12 @@
 
 /* ---- Estados ---- */
 .status-pill { background: #f1f2f5; }
-.status-pill.is-paid { background: #d8f3ea; color: #0e7c61; }
-.status-pill.is-due { background: #fdebcb; color: #96620a; }
+.status-pill.is-paid { background: #d8f3ea; color: #0b6b53; }
+.status-pill.is-due { background: #fdebcb; color: #85560a; }
 .status-pill.is-mora { background: #fee2e2; color: #b91c1c; }
-.status-pill.is-undefined { background: #f1f2f5; color: #64748b; }
+.status-pill.is-undefined { background: #f1f2f5; color: #5b687b; }
+/* Texto chico sobre rojo pálido: con el rojo de marca no llega a 4.5:1. */
+.tag--red { color: var(--red-dark); }
 
 /* ---- Filtros ---- */
 .filter-chip {
@@ -2917,7 +2919,7 @@ button.day-pill.is-clickable:focus-visible {
   padding: 2px 10px;
   border-radius: 999px;
   background: rgba(226, 12, 20, 0.1);
-  color: var(--red);
+  color: var(--red-dark);
 }
 
 .calendar-nav-btn-today {
@@ -3038,7 +3040,7 @@ button.day-pill.is-clickable:focus-visible {
 
 .calendar-day-pill.is-today.is-selected .calendar-pill-day,
 .calendar-day-pill.is-today.is-selected .calendar-pill-meta {
-  color: rgba(255, 255, 255, 0.88);
+  color: #ffffff;
 }
 
 .calendar-day-pill.is-today.is-selected .calendar-pill-num {
@@ -3110,7 +3112,7 @@ button.day-pill.is-clickable:focus-visible {
 
 .tag--ended {
   background: #ebecef;
-  color: #6b6e76;
+  color: var(--muted);
 }
 
 .calendar-agenda-main {
@@ -4273,7 +4275,6 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
   color: var(--muted);
   font-size: .68rem;
   letter-spacing: .04em;
-  opacity: .75;
 }
 .made-by a {
   color: inherit;
@@ -4288,8 +4289,7 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
 .made-by--side {
   margin: 10px 0 0;
   padding: 0 12px;
-  color: rgba(255,255,255,.34);
-  opacity: 1;
+  color: rgba(255,255,255,.6);
 }
 .made-by--side a:hover,
 .made-by--side a:focus-visible { color: var(--white, #fff); }
@@ -4353,8 +4353,8 @@ button.student-check > span:last-child { color: var(--red); font-size: .74rem; f
 .roster-search { margin: 0 0 12px; }
 .roster-search input { width: 100%; }
 .student-check[hidden] { display: none; }
-.roster-pay { font-style: normal; font-weight: 600; color: #b26b00; }
-.roster-pay--en_mora { color: var(--red); }
+.roster-pay { font-style: normal; font-weight: 600; color: #8a5300; }
+.roster-pay--en_mora { color: var(--red-dark); }
 .attendance-history { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .attendance-history li { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 .attendance-history li > span:last-child { color: var(--muted); font-size: .85rem; }
