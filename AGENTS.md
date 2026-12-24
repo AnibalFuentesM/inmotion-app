@@ -202,7 +202,7 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
 22. **Pantalla completa del reproductor (`dance-player.js`).** Todo cuelga de la clase `is-fullscreen`; en el CSS no se usa `:fullscreen` ni `:-webkit-full-screen` (un navegador que no conozca uno descarta la regla entera).
     - Computadora, Android y iPad usan la pantalla completa del navegador. El iPhone solo la da para el reproductor de Apple, sin espejo ni pasos: ahí el reproductor cubre la ventana con CSS, y las barras de Safari solo desaparecen con la app instalada en la pantalla de inicio.
     - Un video horizontal en un teléfono parado se gira (`turnForVideo`): `screen.orientation.lock` donde se puede y, si no, `is-rotated` con CSS. Girado, la ventana sigue siendo angosta: el ancho se mira con `is-row` e `is-wide`, no con `@media`, y la línea de tiempo se lee de arriba hacia abajo.
-    - Los controles van en una fila y se esconden solos; pasos y bucle A-B se abren con «Pasos». Entrar deja una entrada en el historial (`handleFullscreenChange` en `ui-modal.js`): «Atrás» sale primero de pantalla completa. Con el teléfono parado el video queda arriba de los controles, para no tapar los pies.
+    - Los controles van en una fila y se esconden solos; pasos y bucle A-B se abren con «Pasos». Entrar deja una entrada en el historial (`handleFullscreenChange` en `ui-modal.js`): «Atrás» sale primero de pantalla completa. Si se entró girando el teléfono no la deja, porque Safari se salta las entradas creadas sin un toque: ahí «Atrás» cierra el video (o vuelve a la academia, si se llegó con `#video=`). Con el teléfono parado el video queda arriba de los controles, para no tapar los pies.
 
 ## Convenciones
 

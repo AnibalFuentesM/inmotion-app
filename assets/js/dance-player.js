@@ -62,7 +62,7 @@ export function escapeHtml(str) {
  * @property {(speed: number) => void} [onSpeedChange]
  * @property {(a: number|null, b: number|null, active: boolean) => void} [onLoopChange]
  * @property {(index: number, step: { t: number, name: string }, mode: 'jump' | 'loop' | 'repeat') => void} [onStepJump]
- * @property {(active: boolean) => void} [onFullscreenChange]
+ * @property {(active: boolean, byRotation?: boolean) => void} [onFullscreenChange] byRotation: entró al girar el teléfono, sin tocar nada
  * @property {(isVertical: boolean, dims?: { width: number, height: number }) => void} [onOrientationDetected]
  */
 
@@ -680,6 +680,7 @@ export function createDancePlayer(container, options = {}) {
   let nativeFsTriggered = false;
   let sawLandscape = false;
   let hudTimer = null;
+  let fsExitAt = -Infinity;
 
   function isPhone() {
     return window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
@@ -764,7 +765,7 @@ export function createDancePlayer(container, options = {}) {
     if (isFsActive && !landscapeQuery.matches) playerRoot.classList.add('is-rotated');
   }
 
-  function enterFullscreenMode() {
+  function enterFullscreenMode({ byRotation = false } = {}) {
     if (isFsActive) return;
     isFsActive = true;
     sawLandscape = landscapeQuery.matches;
@@ -779,7 +780,7 @@ export function createDancePlayer(container, options = {}) {
 
     updateFullscreenButtons(true);
     wakeHud();
-    options.onFullscreenChange?.(true);
+    options.onFullscreenChange?.(true, byRotation);
 
     // Se pide sobre el contenedor y no sobre el reproductor: el navegador le pone `transform: none`
     // al elemento en pantalla completa y anularía el giro.
@@ -807,6 +808,7 @@ export function createDancePlayer(container, options = {}) {
   function exitFullscreenMode() {
     if (!isFsActive) return;
     isFsActive = false;
+    fsExitAt = performance.now();
     nativeFsTriggered = false;
     playerRoot.classList.remove('is-fullscreen', 'is-hud-hidden', 'is-rotated');
     setPracticeOpen(false);
@@ -845,7 +847,7 @@ export function createDancePlayer(container, options = {}) {
     if (!isPhone() || !isHorizontalVideo()) return;
     if (landscapeQuery.matches) {
       if (isFsActive) sawLandscape = true;
-      else enterFullscreenMode();
+      else enterFullscreenMode({ byRotation: true });
     } else if (isFsActive && sawLandscape) {
       exitFullscreenMode();
     }
@@ -968,7 +970,10 @@ export function createDancePlayer(container, options = {}) {
   }
 
   // Clic en el video reproduce/pausa o despierta controles en móvil
+  // El segundo clic de un doble clic en «Salir» cae sobre el video: no cuenta.
+  const justLeftFullscreen = () => performance.now() - fsExitAt < 500;
   stage.addEventListener('click', (e) => {
+    if (justLeftFullscreen()) return;
     if (e.target.closest('.dance-status-badge') || e.target.closest('.dance-fs-close-btn')) return;
 
     if (tapWakesHud) {
@@ -982,7 +987,7 @@ export function createDancePlayer(container, options = {}) {
 
   // Doble clic con el mouse, como en cualquier reproductor. En el teléfono, dos toques son dos toques.
   stage.addEventListener('dblclick', () => {
-    if (window.matchMedia('(pointer: fine)').matches) toggleFullscreen();
+    if (window.matchMedia('(pointer: fine)').matches && !justLeftFullscreen()) toggleFullscreen();
   });
 
   // Barra de progreso y scrubber

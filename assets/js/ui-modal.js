@@ -189,6 +189,7 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   let activeVideoStop = null;
   let openSource = 'card';
   let skipNextPop = false;
+  let closeAfterPop = false;
   let fullscreenExitAt = -Infinity;
 
   /**
@@ -425,6 +426,10 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   // sacar a la persona del catálogo. Los botones de cerrar regresan por ese mismo camino.
   function requestClose() {
     if (!isOpen) return;
+    if (skipNextPop) {
+      closeAfterPop = true; // todavía se está quitando la entrada de pantalla completa
+      return;
+    }
     if (history.state?.catalogVideo) {
       history.go(history.state.playerFullscreen ? -2 : -1);
       return;
@@ -434,14 +439,18 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   }
 
   // Pantalla completa también deja su entrada: «Atrás» (o el gesto del iPhone) sale de ella y el
-  // video sigue abierto. Si se sale con el botón, la entrada se quita sola.
-  function handleFullscreenChange(active) {
+  // video sigue abierto. Si se sale con el botón, la entrada se quita sola. Al entrar girando el
+  // teléfono no se deja: Safari se salta las entradas creadas sin un toque, y ahí «Atrás» cierra
+  // el video, como fuera de pantalla completa.
+  function handleFullscreenChange(active, byRotation) {
     if (active) {
-      history.pushState({ ...history.state, playerFullscreen: true }, '');
+      if (!byRotation && !history.state?.playerFullscreen) {
+        history.pushState({ ...history.state, playerFullscreen: true }, '');
+      }
       return;
     }
     fullscreenExitAt = performance.now();
-    if (history.state?.playerFullscreen) {
+    if (history.state?.playerFullscreen && !skipNextPop) {
       skipNextPop = true;
       history.back();
     }
@@ -450,14 +459,14 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   window.addEventListener('popstate', () => {
     if (skipNextPop) {
       skipNextPop = false;
+      if (closeAfterPop) requestClose();
+      closeAfterPop = false;
       return;
     }
-    if (!isOpen) return;
-    if (activeDancePlayer?.isFullscreen()) {
-      if (!history.state?.playerFullscreen) activeDancePlayer.exitFullscreen();
-      return;
-    }
-    if (!history.state?.catalogVideo && !history.state?.playerFullscreen) close();
+    if (!isOpen || history.state?.playerFullscreen) return;
+    if (activeDancePlayer?.isFullscreen()) activeDancePlayer.exitFullscreen();
+    // La entrada de un video siempre lleva #video=; si ya no está, se volvió al catálogo.
+    if (!location.hash.startsWith('#video=')) close();
   });
 
   function close() {
@@ -523,15 +532,16 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     }
   });
 
-  closeButton?.addEventListener('click', () => {
-    // «Salir» de pantalla completa queda justo encima de la X: un doble toque no debe cerrar el video.
+  // «Salir» de pantalla completa queda encima de la X o del fondo: un doble toque no debe cerrar el video.
+  function closeOnClick() {
     if (performance.now() - fullscreenExitAt > 500) requestClose();
-  });
-  backdrop?.addEventListener('click', requestClose);
+  }
+  closeButton?.addEventListener('click', closeOnClick);
+  backdrop?.addEventListener('click', closeOnClick);
 
   modalElement.addEventListener('click', (event) => {
     if (event.target === modalElement) {
-      requestClose();
+      closeOnClick();
     }
   });
 
