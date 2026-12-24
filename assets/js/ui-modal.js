@@ -48,7 +48,7 @@ function externalLink(url, label) {
  * @param {(player: any) => void} [onPlayerCreated]
  * @returns {HTMLElement}
  */
-function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
+function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '', onFullscreenChange) {
   const playerWrap = document.createElement('div');
   playerWrap.className = 'modal-player';
 
@@ -80,6 +80,7 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
       level: record?.level || '',
       steps,
       stepQuery,
+      onFullscreenChange,
       onStepJump: (index, step, mode) => {
         if (!playerReady) return;
         if (mode === 'repeat' || mode === 'loop') stepLoopPending = true;
@@ -187,6 +188,8 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   /** @type {(() => void) | null} */
   let activeVideoStop = null;
   let openSource = 'card';
+  let skipNextPop = false;
+  let fullscreenExitAt = -Infinity;
 
   /**
    * Stop any active video or audio playback immediately.
@@ -302,7 +305,8 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
           activeDancePlayer = player;
           activeVideoStop = stopTracking || null;
         },
-        stepQuery
+        stepQuery,
+        handleFullscreenChange
       )
     );
 
@@ -422,22 +426,38 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   function requestClose() {
     if (!isOpen) return;
     if (history.state?.catalogVideo) {
-      history.back();
+      history.go(history.state.playerFullscreen ? -2 : -1);
       return;
     }
     history.replaceState(null, '', location.pathname + location.search);
     close();
   }
 
-  window.addEventListener('popstate', () => {
-    if (!isOpen || history.state?.catalogVideo) return;
-    // En pantalla completa, «Atrás» (o el gesto del iPhone) solo sale de ella; el video sigue abierto.
-    if (currentRecord && activeDancePlayer?.isFullscreen()) {
-      activeDancePlayer.exitFullscreen();
-      history.pushState({ catalogVideo: true }, '', videoHash(currentRecord));
+  // Pantalla completa también deja su entrada: «Atrás» (o el gesto del iPhone) sale de ella y el
+  // video sigue abierto. Si se sale con el botón, la entrada se quita sola.
+  function handleFullscreenChange(active) {
+    if (active) {
+      history.pushState({ ...history.state, playerFullscreen: true }, '');
       return;
     }
-    close();
+    fullscreenExitAt = performance.now();
+    if (history.state?.playerFullscreen) {
+      skipNextPop = true;
+      history.back();
+    }
+  }
+
+  window.addEventListener('popstate', () => {
+    if (skipNextPop) {
+      skipNextPop = false;
+      return;
+    }
+    if (!isOpen) return;
+    if (activeDancePlayer?.isFullscreen()) {
+      if (!history.state?.playerFullscreen) activeDancePlayer.exitFullscreen();
+      return;
+    }
+    if (!history.state?.catalogVideo && !history.state?.playerFullscreen) close();
   });
 
   function close() {
@@ -503,7 +523,10 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     }
   });
 
-  closeButton?.addEventListener('click', requestClose);
+  closeButton?.addEventListener('click', () => {
+    // «Salir» de pantalla completa queda justo encima de la X: un doble toque no debe cerrar el video.
+    if (performance.now() - fullscreenExitAt > 500) requestClose();
+  });
   backdrop?.addEventListener('click', requestClose);
 
   modalElement.addEventListener('click', (event) => {

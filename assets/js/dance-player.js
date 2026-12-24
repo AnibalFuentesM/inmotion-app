@@ -62,6 +62,7 @@ export function escapeHtml(str) {
  * @property {(speed: number) => void} [onSpeedChange]
  * @property {(a: number|null, b: number|null, active: boolean) => void} [onLoopChange]
  * @property {(index: number, step: { t: number, name: string }, mode: 'jump' | 'loop' | 'repeat') => void} [onStepJump]
+ * @property {(active: boolean) => void} [onFullscreenChange]
  * @property {(isVertical: boolean, dims?: { width: number, height: number }) => void} [onOrientationDetected]
  */
 
@@ -778,6 +779,7 @@ export function createDancePlayer(container, options = {}) {
 
     updateFullscreenButtons(true);
     wakeHud();
+    options.onFullscreenChange?.(true);
 
     // Se pide sobre el contenedor y no sobre el reproductor: el navegador le pone `transform: none`
     // al elemento en pantalla completa y anularía el giro.
@@ -821,6 +823,7 @@ export function createDancePlayer(container, options = {}) {
       screen.orientation?.unlock?.();
     } catch {}
     exitNativeFullscreen();
+    options.onFullscreenChange?.(false);
   }
 
   function toggleFullscreen() {
@@ -849,10 +852,12 @@ export function createDancePlayer(container, options = {}) {
   }
 
   // Alto real de los controles: con el teléfono parado, el video usa el espacio que queda libre arriba.
-  // El ancho se mide aquí y no con @media porque, girado con CSS, la ventana sigue siendo angosta.
+  // El ancho se mide aquí y no con @media porque, girado con CSS, la ventana sigue siendo angosta:
+  // `is-row`, el panel de pasos cabe en dos filas; `is-wide`, además, todos los controles con texto.
   const hudObserver = new ResizeObserver(([entry]) => {
     playerRoot.style.setProperty('--hud-height', `${Math.ceil(entry.target.offsetHeight)}px`);
     playerRoot.classList.toggle('is-wide', entry.target.offsetWidth >= 640);
+    playerRoot.classList.toggle('is-row', entry.target.offsetWidth >= 480);
   });
   hudObserver.observe(container.querySelector('[data-element="bottomHud"]'));
 
@@ -881,6 +886,8 @@ export function createDancePlayer(container, options = {}) {
   });
 
   video.addEventListener('pause', () => {
+    // Un bucle que llega al final del video vuelve a empezar solo: no es una pausa de la persona.
+    if (!video.paused || (isLoopActive && video.ended)) return;
     playBtnIcon.textContent = 'play_arrow';
     playBtn.setAttribute('aria-label', 'Reproducir');
     flashCenterIcon('pause');

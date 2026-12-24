@@ -745,9 +745,9 @@ body.dance-fs-locked {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 30;
+  z-index: 31; /* «Salir» siempre queda por encima de los controles */
   padding: calc(10px + var(--safe-top)) calc(14px + var(--safe-right)) 26px calc(14px + var(--safe-left));
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.8), transparent);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.6) 60%, transparent);
   transition: opacity 0.28s ease;
 }
 
@@ -760,6 +760,10 @@ body.dance-fs-locked {
   display: inline-flex;
 }
 
+.dance-player.is-fullscreen .dance-fs-close-btn:not(:hover) {
+  background: rgba(11, 11, 12, 0.6);
+}
+
 .dance-player.is-fullscreen .dance-fs-subtitle {
   color: #e2e8f0;
 }
@@ -768,6 +772,10 @@ body.dance-fs-locked {
 .dance-player.is-fullscreen .dance-status-badge--mirror,
 .dance-player.is-fullscreen .dance-status-badge--speed {
   display: none !important;
+}
+
+.dance-player.is-fullscreen .dance-status-badge--loop {
+  background: rgba(11, 11, 12, 0.75);
 }
 
 /* Controles */
@@ -894,42 +902,44 @@ body.dance-fs-locked {
 
 #videoModal .dance-player.is-fullscreen:not(.is-wide) .dance-loop-actions .dance-btn {
   min-width: 0;
-  padding: 0 4px;
+  padding: 0 2px;
+  white-space: nowrap;
 }
 
 .dance-player.is-fullscreen:not(.is-wide) .dance-loop-actions .material-symbols-outlined {
   display: none;
 }
 
-.dance-player.is-fullscreen.is-wide .dance-steps-panel {
+.dance-player.is-fullscreen.is-row .dance-steps-panel {
   flex-direction: row;
   align-items: center;
 }
 
-.dance-player.is-fullscreen.is-wide .dance-steps-head {
+.dance-player.is-fullscreen.is-row .dance-steps-head {
   flex: 0 0 auto;
 }
 
-.dance-player.is-fullscreen.is-wide .dance-steps-list {
+.dance-player.is-fullscreen.is-row .dance-steps-list {
   flex: 1;
   min-width: 0;
   padding-bottom: 0;
   scrollbar-width: none;
 }
 
-.dance-player.is-fullscreen.is-wide .dance-loop-panel {
+.dance-player.is-fullscreen.is-row .dance-loop-panel {
   flex-direction: row;
   align-items: center;
 }
 
-.dance-player.is-fullscreen.is-wide .dance-loop-actions {
+.dance-player.is-fullscreen.is-row .dance-loop-actions {
   flex-wrap: nowrap;
   width: auto;
 }
 
-#videoModal .dance-player.is-fullscreen.is-wide .dance-loop-actions .dance-btn {
+#videoModal .dance-player.is-fullscreen.is-row .dance-loop-actions .dance-btn {
   flex: 0 0 auto;
   min-width: 44px;
+  padding: 0 8px;
 }
 
 /* En los teléfonos más angostos no caben siete botones: para salir queda «Salir», arriba. */
