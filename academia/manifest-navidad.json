@@ -3,7 +3,7 @@
   "short_name": "In Motion",
   "description": "App de gestión y comunidad de In Motion Dance Academy.",
   "start_url": "./",
-  "scope": "./",
+  "scope": "../",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0B0B0C",

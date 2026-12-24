@@ -239,7 +239,7 @@ export function createDancePlayer(container, options = {}) {
           <div class="dance-steps-panel" data-element="stepsPanel" ${steps.length ? '' : 'hidden'}>
             <div class="dance-steps-head">
               <div class="dance-loop-title">
-                <span class="material-symbols-outlined" style="font-size: 15px; color: #ed2630;">format_list_numbered</span>
+                <span class="material-symbols-outlined" style="font-size: 15px; color: #e20c14;">format_list_numbered</span>
                 <span data-element="stepsTitle">Pasos del video</span>
               </div>
               <button type="button" class="dance-btn" data-element="stepsToggleBtn" hidden></button>

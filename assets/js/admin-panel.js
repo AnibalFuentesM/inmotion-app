@@ -6,18 +6,12 @@
  */
 function renderStatus(element, message, variant) {
   if (!message) {
-    element.className = 'hidden rounded-xl border px-4 py-3 text-sm';
+    element.className = 'hidden';
     element.textContent = '';
     return;
   }
 
-  const classesByVariant = {
-    info: 'rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300',
-    success: 'rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300',
-    error: 'rounded-xl border border-red-500/30 bg-red-950/40 px-4 py-3 text-sm text-red-300'
-  };
-
-  element.className = classesByVariant[variant];
+  element.className = { info: 'note', success: 'note note--ok', error: 'note note--error' }[variant];
   element.textContent = message;
 }
 
@@ -120,7 +114,7 @@ export function createAdminPanel({ config, onCatalogReload }) {
     if (!hasEmbedUrl) {
       elements.configState.classList.remove('hidden');
       elements.configState.innerHTML =
-        'Configura <code class="font-mono text-slate-200">APP_CONFIG.appsScriptWebAppUrl</code> con la URL del deployment <code class="font-mono text-slate-200">/exec</code> de Google Apps Script.';
+        'Configura <code>APP_CONFIG.appsScriptWebAppUrl</code> con la URL del deployment <code>/exec</code> de Google Apps Script.';
       return;
     }
 
@@ -188,7 +182,15 @@ export function createAdminPanel({ config, onCatalogReload }) {
      */
     async init() {
       applyEmbedState();
-      loadIframe(false);
+      // El formulario es de Google y pesa: se carga cuando el equipo abre el panel, no en
+      // cada visita de un alumno que ni siquiera lo ve.
+      const section = document.querySelector('#staffToolsSection');
+      const loadOnce = () => {
+        if (!section?.open || elements.iframe?.src) return;
+        loadIframe(false);
+      };
+      section?.addEventListener('toggle', loadOnce);
+      loadOnce();
 
       elements.reloadBtn?.addEventListener('click', () => {
         setStatus('info', 'Recargando el panel de Apps Script...');

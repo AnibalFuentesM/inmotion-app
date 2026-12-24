@@ -191,9 +191,10 @@ export async function flushAnalytics({ keepalive = false } = {}) {
 }
 
 // Se llama al entrar con sesión real (nunca en ?demo). uid es el id de Supabase Auth
-// (authenticatedUser.id); optOut viene de profiles.analytics_opt_out. silent: true al
+// (authenticatedUser.id); optOut viene de profiles.analytics_opt_out. cached: abrió con lo
+// guardado en el dispositivo (load_ms mide hasta ver el portal, no los datos nuevos). silent: true al
 // volver a encender el registro desde «Mis datos» (no es una entrada nueva a la app).
-export function startAnalytics({ uid, role, optOut = false, restored = false, silent = false }) {
+export function startAnalytics({ uid, role, optOut = false, restored = false, cached = false, silent = false }) {
   sessionUid = uid || null;
   if (optOut || !sessionUid) {
     enabled = false;
@@ -204,7 +205,7 @@ export function startAnalytics({ uid, role, optOut = false, restored = false, si
   paused = false;
   viewRole = role || null;
   lastScreenKey = null;
-  if (!silent) track('app_open', { restored, load_ms: Math.round(performance.now()) });
+  if (!silent) track('app_open', { restored, cached, load_ms: Math.round(performance.now()) });
   flushAnalytics();
 }
 

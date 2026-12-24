@@ -1,20 +1,21 @@
 import { APP_CONFIG } from './config.js';
 import { track } from './analytics.js';
 import { createAdminPanel } from './admin-panel.js';
-import { fetchSheetData } from './data-source.js';
 import { buildFilterState, applyFilters, getUniqueFieldValues, getActiveFilters } from './filters.js';
-import { renderVideoCards } from './ui-cards.js';
+import { renderVideoCards, shortLevel, shortTitle, stepCountLabel, thumbnailFor } from './ui-cards.js';
 import { createVideoModal } from './ui-modal.js';
-import { normalizeVideoRecords, sortVideoRecords } from './video-model.js';
+import { sortVideoRecords } from './video-model.js';
 import { getSavedVideos, getRecentVideos } from './storage.js';
+import { PRACTICE_PRESET_RECORDS, videoLevelsFor, recommendedVideos } from './practice-videos.js';
 
 const elements = {
   searchInput: document.querySelector('#searchInput'),
   periodFilter: document.querySelector('#periodFilter'),
   styleFilter: document.querySelector('#styleFilter'),
-  levelFilter: document.querySelector('#levelFilter'),
+  levelChips: document.querySelector('#levelChips'),
+  filtersToggle: document.querySelector('#filtersToggle'),
+  filtersForm: document.querySelector('#filtersForm'),
   sortOrder: document.querySelector('#sortOrder'),
-  clearFiltersBtn: document.querySelector('#clearFiltersBtn'),
   activeFiltersBar: document.querySelector('#activeFiltersBar'),
   cardsGrid: document.querySelector('#cardsGrid'),
   resultsMeta: document.querySelector('#resultsMeta'),
@@ -27,148 +28,18 @@ const elements = {
   emptyMessage: document.querySelector('#emptyMessage'),
   emptyClearBtn: document.querySelector('#emptyClearBtn'),
   videoModal: document.querySelector('#videoModal'),
+  featured: document.querySelector('#featured'),
+  featuredImage: document.querySelector('#featuredImage'),
+  featuredWhen: document.querySelector('#featuredWhen'),
+  featuredTitle: document.querySelector('#featuredTitle'),
+  featuredMeta: document.querySelector('#featuredMeta'),
+  featuredPlay: document.querySelector('#featuredPlay'),
+  featuredUpload: document.querySelector('#featuredUpload'),
   viewTabs: document.querySelectorAll('.view-tab'),
   badgeCountAll: document.querySelector('#badgeCountAll'),
   badgeCountSaved: document.querySelector('#badgeCountSaved'),
   badgeCountRecent: document.querySelector('#badgeCountRecent')
 };
-
-// Videos oficiales en assets/practica/, servidos por Vercel (no por Supabase, para no gastar
-// su cuota). Van en caché un año (vercel.json): si un video cambia, cambia su nombre.
-export const PRACTICE_PRESET_RECORDS = [
-  {
-    id: 'salsa-parejas-lvl3',
-    stableId: 'salsa-parejas-lvl3',
-    step_name: 'Salsa en Parejas · Principiante Nivel 3',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 3',
-    date: '2026-10-07',
-    video_url: './assets/practica/Salsa_parejas_lvl3.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl3.webp',
-    tags: ['salsa', 'parejas', 'principiante', 'nivel-3', 'figura', 'giro', 'tiempo-1'],
-    notes: 'Combinación en pareja de nivel 3. Usa Modo Espejo para guiar la postura y el brazo del lead/follow.'
-  },
-  {
-    id: 'salsa-parejas-lvl4',
-    stableId: 'salsa-parejas-lvl4',
-    step_name: 'Salsa en Parejas · Principiante Nivel 4',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 4',
-    date: '2026-10-07',
-    video_url: './assets/practica/Salsa_parejas_lvl4.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl4.webp',
-    tags: ['salsa', 'parejas', 'principiante', 'nivel-4', 'cruce', 'desplazamiento'],
-    notes: 'Combinación de nivel 4 con cambio de mano y contratiempo. Prueba el bucle A-B para pulir el 8-count.'
-  },
-  {
-    id: 'salsa-shine-lvl3',
-    stableId: 'salsa-shine-lvl3',
-    step_name: 'Salsa Shines (Footwork) · Principiante Nivel 3',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 3',
-    date: '2026-10-07',
-    video_url: './assets/practica/Salsa_shine_lvl3.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl3.webp',
-    tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-3', 'pasos-libres', 'coordinacion'],
-    notes: 'Secuencia de pasos libres. Desglosa la pisada a 0.75x y acelera a 1.25x cuando lo tengas dominado.'
-  },
-  {
-    id: 'salsa-shine-lvl4',
-    stableId: 'salsa-shine-lvl4',
-    step_name: 'Salsa Shines (Footwork) · Principiante Nivel 4',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 4',
-    date: '2026-10-07',
-    video_url: './assets/practica/salsa_shine_lvl4.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl4.webp',
-    tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-4', 'sincopa', 'velocidad', 'estilo'],
-    notes: 'Footwork sincopado con velocidad. Usa el modo espejo para coordinar pie izquierdo/derecho.'
-  },
-  {
-    id: 'salsa-shine-lvl0',
-    stableId: 'salsa-shine-lvl0',
-    step_name: 'Salsa Shines (Footwork) · Principiante Nivel 0',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 0',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_enchufe.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-shine-lvl0.webp',
-    tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-0', 'pasos-libres'],
-    notes: 'Secuencia de pasos libres (shines) para principiantes nivel 0. Usa el Modo Espejo para coordinar pie izquierdo/derecho y practicar la pisada.'
-  },
-  {
-    id: 'salsa-parejas-lvl0',
-    stableId: 'salsa-parejas-lvl0',
-    step_name: 'Salsa en Parejas · Principiante Nivel 0',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 0',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_parejas_lvl0.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-lvl0.webp',
-    tags: ['salsa', 'parejas', 'principiante', 'nivel-0', 'basico', 'al-lado', 'tiempo-1'],
-    notes: 'Paso básico en pareja (al lado) para principiantes nivel 0. Usa el Modo Espejo para guiar la postura y el marco de brazos del lead/follow.'
-  },
-  {
-    id: 'salsa-shine-principiantes-1',
-    stableId: 'salsa-shine-principiantes-1',
-    step_name: 'Salsa Shines (Footwork) · Principiante Nivel 1',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 1',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_shine_principiantes_1.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-shine-principiantes-1.webp',
-    tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-1', 'pasos-libres'],
-    notes: 'Secuencia de pasos libres (shines) para principiantes nivel 1. Usa el Modo Espejo para coordinar la pisada y el conteo de tiempos.'
-  },
-  {
-    id: 'salsa-parejas-principiantes-1',
-    stableId: 'salsa-parejas-principiantes-1',
-    step_name: 'Salsa en Parejas · Principiante Nivel 1',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 1',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_parejas_principiantes_1.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-principiantes-1.webp',
-    tags: ['salsa', 'parejas', 'principiante', 'nivel-1', 'figura', 'giro'],
-    notes: 'Combinación en pareja para principiantes nivel 1. Usa el Modo Espejo para guiar la postura y el brazo del lead/follow.'
-  },
-  {
-    id: 'salsa-parejas-principiantes-2',
-    stableId: 'salsa-parejas-principiantes-2',
-    step_name: 'Salsa en Parejas · Principiante Nivel 2',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 2',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_parejas_principiantes_2.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-principiantes-2.webp',
-    tags: ['salsa', 'parejas', 'principiante', 'nivel-2', 'figura', 'giro'],
-    notes: 'Combinación en pareja para principiantes nivel 2. Usa el Modo Espejo para guiar la postura y el brazo del lead/follow.'
-  },
-  {
-    id: 'salsa-shine-principiantes-2',
-    stableId: 'salsa-shine-principiantes-2',
-    step_name: 'Salsa Shines (Footwork) · Principiante Nivel 2',
-    style: 'Salsa',
-    level: 'Principiante · Nivel 2',
-    date: '2026-10-13',
-    video_url: './assets/practica/Salsa_shine_principiantes_2.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-shine-principiantes-2.webp',
-    tags: ['salsa', 'shines', 'footwork', 'principiante', 'nivel-2', 'pasos-libres'],
-    notes: 'Secuencia de pasos libres (shines) para principiantes nivel 2. Usa el Modo Espejo para coordinar la pisada y el conteo de tiempos.'
-  },
-  {
-    id: 'salsa-parejas-intermedios-1',
-    stableId: 'salsa-parejas-intermedios-1',
-    step_name: 'Salsa en Parejas · Intermedio Nivel 1',
-    style: 'Salsa',
-    level: 'Intermedio · Nivel 1',
-    date: '2026-11-24',
-    video_url: './assets/practica/Salsa_parejas_intermedios_1.mp4',
-    thumbnail_url: './assets/thumbnails/thumb-salsa-parejas-intermedios-1.webp',
-    tags: ['salsa', 'parejas', 'intermedio', 'intermedios', 'nivel-1', 'figura', 'giro'],
-    notes: 'Combinaciones en pareja de Intermedios 1. Repite cada paso con la lista de pasos y usa el bucle A-B para pulir la vuelta.'
-  }
-];
 
 const state = {
   records: [],
@@ -178,6 +49,18 @@ const state = {
   sortOrder: 'recent'
 };
 
+// Nivel y clases del alumno, para abrir con lo suyo. Lo deja la academia al entrar
+// (rememberStudentForCatalog en academy.js) y lo borra al cerrar sesión.
+const student = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('inmotion_catalog_student') || 'null');
+  } catch {
+    return null;
+  }
+})();
+const myLevels = student ? videoLevelsFor(student).own : [];
+
+let featuredRecord = null;
 let currentEmptyAction = null;
 let appOpenTracked = false;
 let lastTrackedSearch = '';
@@ -187,9 +70,6 @@ const modal = createVideoModal(elements.videoModal, {
   onSaveToggle: (record, isSaved) => {
     track('video_saved', { video_id: record?.stableId || record?.id, saved: Boolean(isSaved) });
     updateBadgesAndTabState();
-    if (state.filters.view === 'saved') {
-      renderCatalog();
-    }
   }
 });
 
@@ -220,7 +100,7 @@ function hideError() {
 /**
  * @param {{ title: string; message: string; showClearAction: boolean; actionLabel?: string; onAction?: () => void }} options
  */
-function showEmptyState({ title, message, showClearAction, actionLabel = 'Limpiar filtros', onAction }) {
+function showEmptyState({ title, message, showClearAction, actionLabel = 'Quitar filtros', onAction }) {
   elements.emptyTitle.textContent = title;
   elements.emptyMessage.textContent = message;
   elements.emptyClearBtn.classList.toggle('hidden', !showClearAction);
@@ -272,14 +152,8 @@ function updateBadgesAndTabState() {
   elements.viewTabs?.forEach((tab) => {
     const viewName = tab.getAttribute('data-view');
     const isActive = viewName === state.filters.view;
-    tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
-    if (isActive) {
-      tab.className =
-        'view-tab inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-bold text-white transition bg-primary shadow-glow';
-    } else {
-      tab.className =
-        'view-tab inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-300 transition hover:text-white bg-transparent';
-    }
+    tab.setAttribute('aria-pressed', String(isActive));
+    tab.classList.toggle('is-active', isActive);
   });
 }
 
@@ -315,7 +189,8 @@ function renderActiveFilterChips() {
   if (!elements.activeFiltersBar) return;
   elements.activeFiltersBar.innerHTML = '';
 
-  const activeFilters = getActiveFilters(state.filters);
+  // El nivel ya se ve marcado en su fila de botones.
+  const activeFilters = getActiveFilters(state.filters).filter(({ key }) => key !== 'level');
   if (activeFilters.length === 0) {
     elements.activeFiltersBar.classList.add('hidden');
     return;
@@ -326,18 +201,12 @@ function renderActiveFilterChips() {
 
   activeFilters.forEach(({ key, label }) => {
     const chip = document.createElement('span');
-    chip.className =
-      'inline-flex items-center gap-1.5 rounded-full bg-primary/15 border border-primary/30 px-3 py-1 text-xs font-medium text-white';
-
-    const text = document.createElement('span');
-    text.textContent = label;
-    chip.appendChild(text);
+    chip.append(label);
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
-    removeBtn.className = 'text-slate-400 hover:text-white transition-colors focus:outline-none ml-0.5';
     removeBtn.setAttribute('aria-label', `Quitar filtro ${label}`);
-    removeBtn.innerHTML = '<span class="material-symbols-outlined text-sm">close</span>';
+    removeBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">close</span>';
 
     removeBtn.addEventListener('click', () => {
       if (key === 'searchText') {
@@ -349,9 +218,6 @@ function renderActiveFilterChips() {
       } else if (key === 'style') {
         state.filters.style = 'all';
         if (elements.styleFilter) elements.styleFilter.value = 'all';
-      } else if (key === 'level') {
-        state.filters.level = 'all';
-        if (elements.levelFilter) elements.levelFilter.value = 'all';
       }
       renderCatalog();
     });
@@ -361,6 +227,75 @@ function renderActiveFilterChips() {
   });
 
   elements.activeFiltersBar.appendChild(fragment);
+}
+
+// Un botón por nivel que tenga videos; el suyo va primero.
+function renderLevelChips() {
+  if (!elements.levelChips) return;
+  const available = getUniqueFieldValues(state.records, 'level').sort(byLevel);
+  const mine = myLevels.filter((level) => available.includes(level));
+  const ordered = ['all', ...mine, ...available.filter((level) => !mine.includes(level))];
+  elements.levelChips.replaceChildren(...ordered.map((level) => {
+    const chip = document.createElement('button');
+    const active = state.filters.level === level;
+    chip.type = 'button';
+    chip.className = `level-chip${active ? ' is-active' : ''}${mine.includes(level) ? ' is-mine' : ''}`;
+    chip.dataset.level = level;
+    chip.setAttribute('aria-pressed', String(active));
+    chip.textContent = level === 'all' ? 'Todos los niveles' : shortLevel(level);
+    return chip;
+  }));
+}
+
+// Principiante antes que Intermedio y Avanzado, y dentro de cada uno por número.
+const LEVEL_ORDER = ['Principiante', 'Intermedio', 'Avanzado'];
+function byLevel(a, b) {
+  const rank = (level) => {
+    const index = LEVEL_ORDER.findIndex((name) => level.startsWith(name));
+    return index === -1 ? LEVEL_ORDER.length : index;
+  };
+  return rank(a) - rank(b) || a.localeCompare(b, 'es', { numeric: true });
+}
+
+// Sin filtros, los videos van por nivel y el de cada quien primero. Con cualquier filtro o
+// búsqueda, una sola cuadrícula con lo que encontró.
+function groupsToShow() {
+  const { searchText, style, level, view, period } = state.filters;
+  const plain = view === 'all' && level === 'all' && style === 'all' && period === 'all' && !searchText.trim() && state.sortOrder === 'recent';
+  if (!plain) return [{ records: state.filtered }];
+  const levels = getUniqueFieldValues(state.filtered, 'level').sort((a, b) => (
+    Number(myLevels.includes(b)) - Number(myLevels.includes(a)) || byLevel(a, b)
+  ));
+  return levels.map((name) => ({
+    title: shortLevel(name),
+    tag: myLevels.includes(name) ? 'Tu nivel' : '',
+    records: state.filtered.filter((record) => record.level === name)
+  }));
+}
+
+// El cartel: lo último que abrió, lo de su nivel o lo más nuevo, en ese orden.
+function renderFeatured() {
+  const newest = sortVideoRecords([...state.records], 'recent')[0];
+  if (!newest || !elements.featured) return;
+  const recentId = getRecentVideos()[0];
+  const last = state.records.find((record) => (record.stableId || record.id) === recentId);
+  const suggested = student ? recommendedVideos(student, state.records) : null;
+  const when = last ? 'Sigue practicando' : suggested?.videos.length ? (suggested.exact ? 'Para tu nivel' : 'Para empezar') : 'Lo más nuevo';
+  featuredRecord = last || suggested?.videos[0] || newest;
+
+  elements.featuredWhen.textContent = when;
+  elements.featuredTitle.textContent = shortTitle(featuredRecord);
+  elements.featuredMeta.textContent = [shortLevel(featuredRecord.level), stepCountLabel(featuredRecord)].filter(Boolean).join(' · ');
+  elements.featuredImage.src = thumbnailFor(featuredRecord);
+  elements.featuredImage.hidden = false;
+  elements.featuredPlay.hidden = false;
+}
+
+function openFromHash() {
+  const id = decodeURIComponent((location.hash.match(/^#video=(.+)$/) || [])[1] || '');
+  const record = id && state.records.find((item) => (item.stableId || item.id) === id);
+  if (!record) return;
+  modal.open(record, state.records.filter((item) => item.level === record.level), { source: 'link' });
 }
 
 function renderCatalog() {
@@ -382,27 +317,28 @@ function renderCatalog() {
   hideEmptyState();
   updateBadgesAndTabState();
   renderActiveFilterChips();
+  renderLevelChips();
 
   if (state.records.length === 0) {
-    renderVideoCards({ container: elements.cardsGrid, records: [], onCardClick: () => { } });
+    renderVideoCards({ container: elements.cardsGrid, groups: [], onCardClick: () => {} });
     updateResultsMeta();
     showEmptyState({
       title: 'No hay videos disponibles aún',
-      message: 'La hoja no devolvió filas. Agrega entradas a tu hoja y actualiza, o verifica la pestaña seleccionada (gid).',
+      message: 'Muy pronto subimos los primeros.',
       showClearAction: false
     });
     return;
   }
 
   if (state.filtered.length === 0) {
-    renderVideoCards({ container: elements.cardsGrid, records: [], onCardClick: () => { } });
+    renderVideoCards({ container: elements.cardsGrid, groups: [], onCardClick: () => {} });
     updateResultsMeta();
 
     const activeChips = getActiveFilters(state.filters);
     if (state.filters.view === 'saved' && activeChips.length === 0) {
       showEmptyState({
         title: 'No tienes videos guardados',
-        message: 'Pulsa el icono de marcador en cualquier tarjeta o en el reproductor para tener tus pasos favoritos a mano.',
+        message: 'Toca el marcador de un video para tenerlo a mano aquí. Se guarda solo en este teléfono.',
         showClearAction: true,
         actionLabel: 'Ver todos los videos',
         onAction: () => setView('all')
@@ -410,7 +346,7 @@ function renderCatalog() {
     } else if (state.filters.view === 'recent' && activeChips.length === 0) {
       showEmptyState({
         title: 'No has abierto videos recientemente',
-        message: 'Los videos que reproduzcas aparecerán aquí para que retomes tu práctica cómodamente.',
+        message: 'Los videos que veas en este teléfono aparecen aquí para que sigas practicando.',
         showClearAction: true,
         actionLabel: 'Ver todos los videos',
         onAction: () => setView('all')
@@ -418,25 +354,24 @@ function renderCatalog() {
     } else {
       showEmptyState({
         title: 'No se encontraron videos',
-        message: 'Intenta con otro término de búsqueda o limpia los filtros de fecha, estilo o nivel.',
+        message: 'Prueba con otra palabra o quita los filtros.',
         showClearAction: true,
-        actionLabel: 'Limpiar filtros',
+        actionLabel: 'Quitar filtros',
         onAction: resetFilters
       });
     }
     return;
   }
 
+  const groups = groupsToShow();
   renderVideoCards({
     container: elements.cardsGrid,
-    records: state.filtered,
-    onCardClick: (record) => modal.open(record, state.filtered),
+    groups,
+    // «Siguiente» sigue el mismo orden en que se ven las tarjetas.
+    onCardClick: (record) => modal.open(record, groups.flatMap((group) => group.records)),
     onSaveToggle: (record, isSaved) => {
       track('video_saved', { video_id: record?.stableId || record?.id, saved: Boolean(isSaved) });
       updateBadgesAndTabState();
-      if (state.filters.view === 'saved') {
-        renderCatalog();
-      }
     }
   });
 
@@ -460,7 +395,6 @@ function resetFilters() {
   if (elements.searchInput) elements.searchInput.value = '';
   if (elements.periodFilter) elements.periodFilter.value = 'all';
   if (elements.styleFilter) elements.styleFilter.value = 'all';
-  if (elements.levelFilter) elements.levelFilter.value = 'all';
   if (elements.sortOrder) elements.sortOrder.value = 'recent';
 
   renderCatalog();
@@ -482,10 +416,12 @@ async function loadVideos() {
     adminPanel.syncRecords(state.records);
 
     populateSelect(elements.styleFilter, getUniqueFieldValues(state.records, 'style'), 'Todos');
-    populateSelect(elements.levelFilter, getUniqueFieldValues(state.records, 'level'), 'Todos');
 
+    renderFeatured();
     renderCatalog();
     if (!appOpenTracked) {
+      elements.featured?.classList.add('is-entering');
+      openFromHash();
       appOpenTracked = true;
       track('app_open', { load_ms: Math.round(performance.now()), videos: state.records.length });
     }
@@ -510,6 +446,12 @@ function debounce(callback, waitMs) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), waitMs);
   };
+}
+
+function openStaffPanel() {
+  const panel = /** @type {HTMLDetailsElement} */ (document.getElementById('staffToolsSection'));
+  panel.open = true;
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function bindEvents() {
@@ -547,12 +489,28 @@ function bindEvents() {
     track('catalog_filter', { key: 'style', value: target.value });
   });
 
-  elements.levelFilter?.addEventListener('change', (event) => {
-    const target = /** @type {HTMLSelectElement} */ (event.target);
-    state.filters.level = target.value;
+  elements.levelChips?.addEventListener('click', (event) => {
+    const chip = /** @type {HTMLElement} */ (event.target).closest('[data-level]');
+    if (!chip) return;
+    state.filters.level = chip.dataset.level;
     renderCatalog();
-    track('catalog_filter', { key: 'level', value: target.value });
+    elements.levelChips.querySelector('.is-active')?.focus({ preventScroll: true });
+    track('catalog_filter', { key: 'level', value: state.filters.level });
   });
+
+  elements.filtersToggle?.addEventListener('click', () => {
+    const open = elements.filtersForm.hidden;
+    elements.filtersForm.hidden = !open;
+    elements.filtersToggle.setAttribute('aria-expanded', String(open));
+  });
+  elements.filtersForm?.addEventListener('submit', (event) => event.preventDefault());
+
+  elements.featuredPlay?.addEventListener('click', () => {
+    if (!featuredRecord) return;
+    const sameLevel = state.records.filter((record) => record.level === featuredRecord.level);
+    modal.open(featuredRecord, sameLevel, { source: 'featured' });
+  });
+  elements.featuredUpload?.addEventListener('click', openStaffPanel);
 
   elements.sortOrder?.addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
@@ -575,7 +533,6 @@ function bindEvents() {
     });
   });
 
-  elements.clearFiltersBtn?.addEventListener('click', resetFilters);
   elements.emptyClearBtn?.addEventListener('click', () => {
     if (typeof currentEmptyAction === 'function') {
       currentEmptyAction();
@@ -596,6 +553,8 @@ function init() {
   bindEvents();
   void adminPanel.init();
   void loadVideos();
+  // Desde la academia, el maestro llega con #subir-video directo al panel de subida.
+  if (location.hash === '#subir-video' && document.documentElement.dataset.staff) setTimeout(openStaffPanel, 300);
 }
 
 init();
