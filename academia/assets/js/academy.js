@@ -6457,7 +6457,7 @@ function renderAdminAttendance() {
     </header>
     <div class="table-wrap table-wrap--stack table-wrap--classes"><table class="data-table"><thead><tr><th scope="col">Clase</th><th scope="col">Fecha y hora</th><th scope="col">Maestro</th><th scope="col">Asistencia</th><th scope="col">Acción</th></tr></thead><tbody>${rows.map((row) => `<tr>
       <td data-label="Clase"><strong>${escapeHtml(row.item.name)}</strong></td>
-      <td data-label="Fecha">${escapeHtml(sessionLabel(row.date))} · <span class="nowrap">${escapeHtml(row.item.time)}</span></td>
+      <td data-label="Fecha"><span><span class="nowrap">${escapeHtml(sessionLabel(row.date))}</span> · <span class="nowrap">${escapeHtml(row.item.time)}</span></span></td>
       <td data-label="Maestro">${escapeHtml(row.item.teacherId || DEMO_MODE ? row.item.teacher : 'Por asignar')}</td>
       <td data-label="Asistencia">${row.taken
         ? `<span class="status-pill is-paid">${row.marked} de ${row.inList}</span>`
@@ -11752,6 +11752,16 @@ function forgetLocalUserData(userId) {
   } catch {}
 }
 
+// Al abrir sin nadie adentro: borra lo que quedó de una sesión que venció con la app abierta.
+function forgetEveryLocalUser() {
+  try {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('inmotion-academy-user-') || key.startsWith(BOOT_SNAPSHOT_PREFIX))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {}
+  rememberRoleForCatalog(null);
+}
+
 function openFromSnapshot({ user, profile, data }) {
   clearCurrentSessionState();
   primeStoredSession(profile);
@@ -11870,7 +11880,7 @@ async function initSessionAndBoot() {
         forgetLocalUserData(storedSession.user.id);
         rememberRoleForCatalog(null);
         document.querySelector('#accessLoginError').textContent = 'Tu sesión venció. Escribe tu contraseña para volver a entrar.';
-      }
+      } else if (!DEMO_MODE) forgetEveryLocalUser();
       window.setTimeout(finishIntro, introTimeLeft());
     }
   } catch (e) {

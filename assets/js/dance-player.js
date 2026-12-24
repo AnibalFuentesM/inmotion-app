@@ -769,6 +769,12 @@ export function createDancePlayer(container, options = {}) {
     }
   }
 
+  // Alto real de los controles: en vertical, el video usa el espacio que queda libre arriba.
+  const hudObserver = new ResizeObserver(([entry]) => {
+    playerRoot.style.setProperty('--hud-height', `${Math.ceil(entry.target.offsetHeight)}px`);
+  });
+  hudObserver.observe(container.querySelector('[data-element="bottomHud"]'));
+
   document.addEventListener('fullscreenchange', handleFsChange);
   document.addEventListener('webkitfullscreenchange', handleFsChange);
 
@@ -1032,6 +1038,7 @@ export function createDancePlayer(container, options = {}) {
     },
     destroy() {
       window.removeEventListener('keydown', handleKeyDown);
+      hudObserver.disconnect();
       document.removeEventListener('fullscreenchange', handleFsChange);
       document.removeEventListener('webkitfullscreenchange', handleFsChange);
       clearHudHideTimer();

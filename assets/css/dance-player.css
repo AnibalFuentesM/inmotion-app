@@ -157,6 +157,8 @@
 /* Botón flotante para salir de pantalla completa */
 .dance-fs-close-btn {
   display: none;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 4px;
   background: rgba(255, 255, 255, 0.15);
@@ -715,14 +717,23 @@ body.dance-fs-locked {
   background: #000 !important;
 }
 
-/* Teléfono en vertical: el video sube, junto al título, para que los controles no tapen los pies */
+/* Teléfono en vertical: el video va entre el título y los controles, para que no tapen los pies.
+   Cuando los controles se esconden, crece hasta abajo. */
 @media (orientation: portrait) {
   .dance-player.is-fullscreen .dance-video,
   .dance-player:fullscreen .dance-video,
   .dance-player:-webkit-full-screen .dance-video {
-    align-self: flex-end !important;
-    height: calc(100% - 68px - env(safe-area-inset-top, 0px)) !important;
+    align-self: flex-start !important;
+    height: calc(100% - 68px - env(safe-area-inset-top, 0px) - var(--hud-height, 0px)) !important;
+    margin-top: calc(68px + env(safe-area-inset-top, 0px)) !important;
     object-position: 50% 0 !important;
+    transition: height 0.28s ease;
+  }
+
+  .dance-player.is-fullscreen.is-hud-hidden .dance-video,
+  .dance-player:fullscreen.is-hud-hidden .dance-video,
+  .dance-player:-webkit-full-screen.is-hud-hidden .dance-video {
+    height: calc(100% - 68px - env(safe-area-inset-top, 0px)) !important;
   }
 }
 

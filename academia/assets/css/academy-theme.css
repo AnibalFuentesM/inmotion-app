@@ -4880,7 +4880,11 @@ html[data-boot="quick"] .intro.is-leaving { animation-duration: .28s; }
   border-top: 1px solid rgba(255, 255, 255, .22);
 }
 .stage-stats button {
+  display: flex;
   flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
   align-self: flex-start;
   min-height: 66px;
   padding: 14px 10px 0 0;

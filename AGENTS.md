@@ -65,7 +65,7 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
    animaciones CSS, y la intro sale en negro. Sin sesión, la cortina sale a los 2.45s, justo
    después de que termina la animación; si cambiás una, cambiá la otra.
    Con sesión guardada (`html[data-boot]`, script del `<head>`) la quita `finishIntro` cuando el
-   portal está listo: completa la primera vez del día (`full`) y breve las demás (`quick`).
+   portal está listo: completa una vez por semana (`full`) y breve las demás (`quick`).
 5. **La app no tiene backend.** Todo persiste en `localStorage` bajo la clave
    `inmotion-academy-demo-v1`. No inventes llamadas a una API que no existe.
 6. **El catálogo se configura solo desde `assets/js/config.js`.** No hardcodees URLs
