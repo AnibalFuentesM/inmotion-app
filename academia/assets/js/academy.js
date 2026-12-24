@@ -104,7 +104,12 @@ function createEmptyConnectedState() {
   };
 }
 
+// Sube cada vez que alguien entra o sale. Una consulta que termina con otro número es de la
+// persona anterior: se descarta, para no mezclarla con la siguiente ni dejarla en el teléfono.
+let sessionSerial = 0;
+
 function clearCurrentSessionState() {
+  sessionSerial += 1;
   state = {
     role: null,
     students: [],
@@ -2200,8 +2205,10 @@ const elements = {
 
 function persistState(nextState = state) {
   try {
-    const key = getStorageKey();
-    localStorage.setItem(key, JSON.stringify({ ...nextState, version: STATE_VERSION }));
+    // Sin nadie adentro no queda nada en el teléfono; la demo sí guarda sus datos ficticios.
+    if (DEMO_MODE || authenticatedUser?.id) {
+      localStorage.setItem(getStorageKey(), JSON.stringify({ ...nextState, version: STATE_VERSION }));
+    }
   } catch {
     throw new Error('No se pudo guardar en este navegador. Revisa el almacenamiento e intenta de nuevo.');
   }
@@ -2421,7 +2428,7 @@ function endStudentPreview(route = 'alumnos') {
 }
 
 function enterDemo(role, route = 'inicio') {
-  if (!roleConfig[role]) return;
+  if (!roleConfig[role] || (!DEMO_MODE && !authenticatedUser)) return;
   activeRole = role;
   activeRoute = route;
   persistOrWarn({ ...state, role });
@@ -2588,35 +2595,6 @@ function weekStrip(classes = classData, { highlight = false } = {}) {
   }).join('')}</div>`;
 }
 
-function classCards(classes = scheduledClasses().slice(0, 3), empty = null) {
-  if (!classes.length) {
-    return `<div class="empty-state"><strong>${escapeHtml(empty?.title || 'Sin clases')}</strong>${escapeHtml(empty?.detail || 'No hay clases programadas en esta demostración.')}</div>`;
-  }
-  return `<div class="cards-grid">${classes.map((item, index) => {
-    const contextDateKey = item.date ? dayKey(item.date) : '';
-    const dateLabelStr = item.fullDateLabel || (item.date ? longDate(item.date) : item.dateLabel);
-    return `
-    <article class="class-card ${index === 0 ? 'is-featured' : ''}">
-      <span class="class-card-index">0${index + 1}</span>
-      <div class="class-card-top">
-        <span class="tag ${index === 0 ? 'tag--dark' : ''}">${escapeHtml(item.day)} · ${escapeHtml(item.time)}</span>
-        ${index === 0 ? '<span class="status-dot">Próxima</span>' : ''}
-      </div>
-      <h3>${escapeHtml(item.name)}</h3>
-      <p class="class-card-date">${escapeHtml(dateLabelStr)}</p>
-      <p>${escapeHtml(item.teacher)} · ${escapeHtml(item.room)}</p>
-      <div class="class-card-foot">
-        <span>${escapeHtml(item.level)}</span>
-        <div class="class-card-actions">
-          <button class="button button--small button--light" type="button" data-class-detail="${escapeHtml(item.id)}" data-context-date="${escapeHtml(contextDateKey)}" aria-label="Ver detalles de ${escapeHtml(item.name)}">Ver detalles</button>
-          ${canRequestSongFor(item.id) ? `<button class="button button--small button--light" type="button" data-open-music-modal="${escapeHtml(item.id)}" aria-label="Sugerir una canción para ${escapeHtml(item.name)}">Canción 🎶</button>` : ''}
-        </div>
-      </div>
-    </article>
-  `;
-  }).join('')}</div>`;
-}
-
 function scheduleList(classes = scheduledClasses()) {
   if (!classes.length) return `<div class="schedule-empty"><span class="eyebrow">Un espacio para practicar</span><h2>No hay clases con este filtro.</h2><p>Prueba otro nivel o consulta la agenda completa.</p><button class="button button--light" type="button" data-class-filter="all">Ver todas las clases</button></div>`;
   return `<div class="schedule-list">${classes.map((item) => `
@@ -2701,6 +2679,11 @@ function studentMusicSection() {
   const enrolledClasses = student ? songClassesForStudent(student.id) : [];
   // Sin clases para pedir ni canciones enviadas no hay nada que hacer aquí todavía.
   if (!enrolledClasses.length && !suggestions.length) return '';
+  const row = (c) => `
+    <button type="button" data-open-music-modal="${escapeHtml(c.id)}" aria-label="Pedir una canción para ${escapeHtml(c.name)}, ${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}">
+      <span><strong>${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}</strong><small>${escapeHtml(c.name)}</small></span>
+      <b>Pedir</b>
+    </button>`;
 
   return `
     <section class="section music-section">
@@ -2708,13 +2691,8 @@ function studentMusicSection() {
         <span class="rockola-disc" aria-hidden="true"></span>
         <h2>Pon tú la canción de la clase</h2>
         <p>Es la Rockola In Motion: elige tu clase y pídesela a tu maestro.</p>
-        ${enrolledClasses.length ? `<div class="rockola-classes">
-          ${enrolledClasses.map((c) => `
-            <button type="button" data-open-music-modal="${escapeHtml(c.id)}" aria-label="Pedir una canción para ${escapeHtml(c.name)}, ${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}">
-              <span><strong>${escapeHtml(WEEKDAY_SHORT[c.weekday])} ${escapeHtml(c.time)}</strong><small>${escapeHtml(c.name)}</small></span>
-              <b>Pedir</b>
-            </button>`).join('')}
-        </div>` : `<p>${escapeHtml(songEmptyReason(student))}</p>`}
+        ${enrolledClasses.length ? `<div class="rockola-classes">${enrolledClasses.slice(0, 4).map(row).join('')}</div>
+        ${enrolledClasses.length > 4 ? `<details class="more-rows"><summary>Ver ${enrolledClasses.length === 5 ? 'la otra' : `las otras ${enrolledClasses.length - 4}`}</summary><div class="rockola-classes">${enrolledClasses.slice(4).map(row).join('')}</div></details>` : ''}` : `<p>${escapeHtml(songEmptyReason(student))}</p>`}
       </div>
 
       ${suggestions.length === 0 ? '' : `<div class="music-suggestions-list-block">
@@ -3033,12 +3011,6 @@ function renderStudentHome() {
   const paid = payment?.status === 'Pagado';
   const own = upcomingClasses(classesForStudent(studentId));
   const next = own[0];
-  const [hour, meridiem] = next?.time.split(' ') || [];
-  const allowanceLine = allowanceUnknown
-    ? 'Cupo mensual por confirmar'
-    : allowance === null
-      ? 'Asistencia sin límite este mes'
-      : `${remaining} de ${allowance} disponibles este mes`;
   const attendanceNote = allowanceUnknown
     ? `Llevas ${attended} clase${attended === 1 ? '' : 's'} este mes. El plan guardado no está en el catálogo de la demo, así que su cupo está por confirmar.`
     : allowance === null
@@ -4496,10 +4468,6 @@ function renderAttendanceAlertCards(alerts) {
 }
 
 // Clases de la semana con cuántos alumnos activos tiene inscritos cada una.
-function hasAssignedTeachers() {
-  return classData.some((item) => item.teacherId || (item.teacher && item.teacher !== 'Staff In Motion'));
-}
-
 function adminClassRows(classes) {
   return `<div class="class-rows">${classes.map((item) => {
     const count = rosterFor(item.id).length;
@@ -4529,7 +4497,7 @@ function adminTasks() {
   return todoRows([
     news && { count: news, title: news === 1 ? 'Comentario nuevo' : 'Comentarios nuevos', detail: 'Lee y responde desde la bandeja', attrs: 'data-go="comentarios"' },
     toOpen && { count: toOpen, title: toOpen === 1 ? `Alumno sin mensualidad de ${month}` : `Alumnos sin mensualidad de ${month}`, detail: 'Abre los cobros del mes en Pagos', attrs: 'data-go="pagos"' },
-    withoutPlan && { count: withoutPlan, title: withoutPlan === 1 ? 'Alumno sin plan' : 'Alumnos sin plan', detail: 'Sin plan no se registra su pago ni elige clases', attrs: 'data-go="datos"' },
+    withoutPlan && { count: withoutPlan, title: withoutPlan === 1 ? 'Alumno sin plan' : 'Alumnos sin plan', detail: 'Asígnalo para abrir su mensualidad y sus clases', attrs: 'data-go="datos"' },
     neverIn && { count: neverIn, title: neverIn === 1 ? 'Persona que nunca ha entrado' : 'Personas que nunca han entrado', detail: 'Mándales su acceso por WhatsApp', attrs: 'data-go="accesos"' },
     lists && { count: lists, title: lists === 1 ? 'Lista sin pasar esta semana' : 'Listas sin pasar esta semana', detail: 'Clases que ya terminaron y no tienen asistencia', attrs: 'data-go="asistencia"' }
   ]);
@@ -4712,7 +4680,9 @@ function renderAdminAccess() {
     </section>`;
 }
 
+// Las cuentas que entran con correo no traen loginPhone: el teléfono de su ficha no les sirve.
 function accessLoginPhone(person) {
+  if (person.hasLogin && !person.loginPhone) return '';
   const digits = String(person.loginPhone || person.phone).replace(/\D/g, '').slice(-8);
   return digits.length === 8 ? digits : '';
 }
@@ -4728,7 +4698,7 @@ function accessMessage(person, password = '') {
   const intro = forTeacher
     ? 'Ya tienes tu app de In Motion: tu agenda, tus alumnos de cada clase y la lista de asistencia.'
     : 'Ya tienes tu app de In Motion: tus clases y videos de los pasos de tu nivel para practicar en casa.';
-  return `Hola, ${person.firstName} 👋 ${intro}\n\nEntra aquí: ${link}\nTu usuario es tu teléfono: ${shown}\n${password ? `Tu contraseña temporal: ${password}\n\nAl entrar te pide crear la tuya.` : 'Tu contraseña es la que te enviamos antes. Si no la tienes, respóndeme y te doy una nueva.'}`;
+  return `Hola, ${person.firstName} 👋 ${intro}\n\nEntra aquí: ${link}\n${phone ? `Tu usuario es tu teléfono: ${shown}` : 'Tu usuario es tu correo, el que le diste a la academia.'}\n${password ? `Tu contraseña temporal: ${password}\n\nAl entrar te pide crear la tuya.` : 'Tu contraseña es la que te enviamos antes. Si no la tienes, respóndeme y te doy una nueva.'}`;
 }
 
 // La fila que sigue en el mismo grupo: así se invita a todo un nivel sin volver a la lista.
@@ -6487,7 +6457,7 @@ function renderAdminAttendance() {
     </header>
     <div class="table-wrap table-wrap--stack table-wrap--classes"><table class="data-table"><thead><tr><th scope="col">Clase</th><th scope="col">Fecha y hora</th><th scope="col">Maestro</th><th scope="col">Asistencia</th><th scope="col">Acción</th></tr></thead><tbody>${rows.map((row) => `<tr>
       <td data-label="Clase"><strong>${escapeHtml(row.item.name)}</strong></td>
-      <td data-label="Fecha">${escapeHtml(sessionLabel(row.date))} · ${escapeHtml(row.item.time)}</td>
+      <td data-label="Fecha">${escapeHtml(sessionLabel(row.date))} · <span class="nowrap">${escapeHtml(row.item.time)}</span></td>
       <td data-label="Maestro">${escapeHtml(row.item.teacherId || DEMO_MODE ? row.item.teacher : 'Por asignar')}</td>
       <td data-label="Asistencia">${row.taken
         ? `<span class="status-pill is-paid">${row.marked} de ${row.inList}</span>`
@@ -11285,8 +11255,8 @@ async function handleSignOut() {
 
 // La intro completa tapa la pantalla 2.45 s desde que se pinta (inmotionIntroAt, en
 // index.html). Con sesión guardada (html[data-boot]) la cortina no se abre sola: espera a que
-// el portal esté listo, para no mostrar el formulario de ingreso a quien ya entró. Desde la
-// segunda apertura del día (data-boot="quick") el logo va quieto y no hay espera mínima.
+// el portal esté listo, para no mostrar el formulario de ingreso a quien ya entró. El logo
+// animado sale una vez por semana; las demás (data-boot="quick"), quieto y sin espera mínima.
 const BOOT_MODE = document.documentElement.dataset.boot || '';
 const INTRO_DONE_AT = BOOT_MODE === 'quick' ? 0 : (window.inmotionIntroAt ?? performance.now()) + 2450;
 
@@ -11606,7 +11576,9 @@ function openAuthModal() {
 // Todas las consultas salen a la vez: en fila, cada una sumaba su viaje al servidor y el
 // portal tardaba segundos en abrir con datos móviles. Lo que necesita el mapa de carnés
 // (pagos, asistencias, canciones) espera a los alumnos por dentro, no antes de pedir.
+// Devuelve false si la sesión cambió mientras cargaba: quien llama no debe pintar nada.
 async function loadRemoteData() {
+  const serial = sessionSerial;
   const role = activeRole;
   const seesRosters = role === 'teacher' || role === 'admin';
   const studentsReady = fetchRemoteStudents();
@@ -11633,6 +11605,7 @@ async function loadRemoteData() {
     // Accesos: la pantalla avisa si la base todavía no tiene la función (migración 021).
     role === 'admin' ? fetchAccessOverview().catch(() => null) : null
   ]);
+  if (serial !== sessionSerial) return false;
 
   // Las respuestas remotas vacías reemplazan el ámbito: nunca se mezclan con datos demo.
   if (Array.isArray(remoteClasses)) classData = remoteClasses;
@@ -11678,6 +11651,7 @@ async function loadRemoteData() {
   persistState(state);
   rememberStudentForCatalog();
   saveBootSnapshot();
+  return true;
 }
 
 // Completa una canción de la base con lo que pinta la tarjeta: clase, maestro y etiqueta.
@@ -11698,14 +11672,16 @@ function decorateSongRequest(raw) {
 
 async function syncWithSupabase() {
   if (!isSupabaseConnected) return;
+  const serial = sessionSerial;
   try {
-    await loadRemoteData();
+    if (!await loadRemoteData()) return;
     supabaseSyncError = null;
 
     if (!elements.app.classList.contains('is-hidden')) {
       renderApp();
     }
   } catch (err) {
+    if (serial !== sessionSerial) return;
     supabaseSyncError = err.message;
     console.warn('[In Motion] No se pudo sincronizar con Supabase:', err.message);
     if (!elements.app.classList.contains('is-hidden')) {
@@ -11803,8 +11779,10 @@ function openFromSnapshot({ user, profile, data }) {
 // Segunda mitad de la apertura inmediata: con la persona ya adentro, valida y actualiza.
 async function refreshAfterSnapshot() {
   const before = JSON.stringify([authenticatedProfile, bootSnapshotData()]);
+  const serial = sessionSerial;
   try {
     const session = await restoreSession();
+    if (serial !== sessionSerial) return;
     if (!session?.profile) return expireToLogin();
     if (session.profile.role !== activeRole || mustChangePassword(session.user, session.profile)) {
       // Cambió su rol o administración le reinició la contraseña: se vuelve a entrar completo.
@@ -11818,9 +11796,10 @@ async function refreshAfterSnapshot() {
     }
     authenticatedUser = session.user;
     authenticatedProfile = session.profile;
-    await loadRemoteData();
+    if (!await loadRemoteData()) return;
     supabaseSyncError = null;
   } catch (err) {
+    if (serial !== sessionSerial) return;
     console.warn('[In Motion] Se muestran los datos guardados:', err.message);
     supabaseSyncError = err.message;
     supabaseSyncStale = true;
@@ -11873,7 +11852,7 @@ async function initSessionAndBoot() {
     return refreshAfterSnapshot();
   }
 
-  const hadSession = !DEMO_MODE && Boolean(peekStoredSession());
+  const storedSession = DEMO_MODE ? null : peekStoredSession();
   try {
     const authSession = await restoreSession();
     if (authSession && authSession.profile) {
@@ -11887,7 +11866,11 @@ async function initSessionAndBoot() {
     } else {
       isSupabaseConnected = false;
       state = loadState();
-      if (hadSession) document.querySelector('#accessLoginError').textContent = 'Tu sesión venció. Escribe tu contraseña para volver a entrar.';
+      if (storedSession) {
+        forgetLocalUserData(storedSession.user.id);
+        rememberRoleForCatalog(null);
+        document.querySelector('#accessLoginError').textContent = 'Tu sesión venció. Escribe tu contraseña para volver a entrar.';
+      }
       window.setTimeout(finishIntro, introTimeLeft());
     }
   } catch (e) {

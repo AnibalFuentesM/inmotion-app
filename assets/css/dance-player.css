@@ -715,6 +715,17 @@ body.dance-fs-locked {
   background: #000 !important;
 }
 
+/* Teléfono en vertical: el video sube, junto al título, para que los controles no tapen los pies */
+@media (orientation: portrait) {
+  .dance-player.is-fullscreen .dance-video,
+  .dance-player:fullscreen .dance-video,
+  .dance-player:-webkit-full-screen .dance-video {
+    align-self: flex-end !important;
+    height: calc(100% - 68px - env(safe-area-inset-top, 0px)) !important;
+    object-position: 50% 0 !important;
+  }
+}
+
 /* Top HUD flotante con degradado suave */
 .dance-player.is-fullscreen .dance-overlay-top,
 .dance-player:fullscreen .dance-overlay-top,

@@ -34,16 +34,16 @@
   </script>
   <script>
     // Quien ya tiene la sesión guardada no ve el formulario mientras carga: la cortina de la
-    // intro espera al portal (finishIntro en academy.js). La primera apertura del día trae el
-    // logo animado ("full"); las demás, el logo quieto y sin espera ("quick").
+    // intro espera al portal (finishIntro en academy.js). Una vez por semana trae el logo
+    // animado ("full"); las demás aperturas, el logo quieto y sin espera ("quick").
     (function () {
       var root = document.documentElement;
       if (root.dataset.mode !== 'login') return;
       try {
         if (!localStorage.getItem('inmotion_supabase_auth_session')) return;
-        var day = new Date(Date.now() - 6 * 3600 * 1000).toISOString().slice(0, 10);
-        root.dataset.boot = localStorage.getItem('inmotion_intro_day') === day ? 'quick' : 'full';
-        localStorage.setItem('inmotion_intro_day', day);
+        var seen = Date.now() - Date.parse(localStorage.getItem('inmotion_intro_day'));
+        root.dataset.boot = seen >= 0 && seen < 7 * 24 * 3600 * 1000 ? 'quick' : 'full';
+        if (root.dataset.boot === 'full') localStorage.setItem('inmotion_intro_day', new Date().toISOString());
         // Red de seguridad: si algo falla al cargar, la cortina se abre igual.
         setTimeout(function () { delete root.dataset.boot; }, 25000);
       } catch (e) {}

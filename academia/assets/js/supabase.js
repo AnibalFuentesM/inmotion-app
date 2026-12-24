@@ -60,9 +60,17 @@ let refreshInFlight = null;
 
 function renewSession() {
   if (!refreshInFlight) {
-    refreshInFlight = refreshSession().finally(() => { refreshInFlight = null; });
+    const renewal = refreshSession().finally(() => { if (refreshInFlight === renewal) refreshInFlight = null; });
+    refreshInFlight = renewal;
   }
   return refreshInFlight;
+}
+
+// Sube al entrar y al salir. Una renovación que vuelve después es de la sesión anterior:
+// guardarla reabriría la cuenta de quien ya salió.
+let authEpoch = 0;
+function assertSameSession(epoch) {
+  if (epoch !== authEpoch) throw new Error('La sesión cambió en este dispositivo.');
 }
 
 // En la vista de alumno de administración (ver academy.js) solo se lee: cualquier
@@ -112,6 +120,8 @@ async function authFetch(url, options = {}, extraHeaders = {}) {
  * Limpia todas las memorias intermedias y cachés de usuario al cambiar de sesión
  */
 export function clearLocalAuthCache(purgeStorage = true) {
+  authEpoch += 1;
+  refreshInFlight = null;
   currentAuthToken = null;
   authenticatedProfile = null;
   cardToProfileUuid.clear();
@@ -405,6 +415,7 @@ export async function refreshSession(refreshToken) {
   const stored = getStoredAuthSession();
   const token = refreshToken || stored?.refresh_token;
   if (!token) throw new Error('No hay token de refresco disponible.');
+  const epoch = authEpoch;
 
   const url = `${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`;
   const res = await fetch(url, {
@@ -415,6 +426,7 @@ export async function refreshSession(refreshToken) {
     },
     body: JSON.stringify({ refresh_token: token })
   }).catch(() => { throw connectionError(); });
+  assertSameSession(epoch);
 
   if (!res.ok) {
     // Solo un rechazo de la sesión la borra. Un 429 o un 5xx es un tropiezo del servidor:
@@ -426,10 +438,12 @@ export async function refreshSession(refreshToken) {
 
   // Es la misma persona: los mapas de carnés siguen sirviendo a las consultas en curso.
   const session = await res.json();
+  assertSameSession(epoch);
   saveAuthSession(session);
   setAuthToken(session.access_token);
 
   const profile = await fetchProfileByUserId(session.user.id);
+  assertSameSession(epoch);
   authenticatedProfile = profile;
 
   return { user: session.user, session, profile };
@@ -461,12 +475,15 @@ export async function restoreSession() {
   if (session.expires_at && session.expires_at - nowSec < 60) return renew();
 
   setAuthToken(session.access_token);
+  const epoch = authEpoch;
   try {
     const profile = await fetchProfileByUserId(session.user.id);
+    assertSameSession(epoch);
     authenticatedProfile = profile;
     return { user: session.user, session, profile };
   } catch (err) {
     if (err.offline) throw err;
+    if (epoch !== authEpoch) return null;
     console.warn('[Supabase] Error al validar sesión guardada:', err.message);
     return renew();
   }
