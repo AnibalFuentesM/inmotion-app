@@ -234,6 +234,13 @@
   touch-action: none;
 }
 
+/* La barra se ve de 8 px pero se toca en 32. */
+.dance-timeline-bar::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
+}
+
 .dance-progress-fill {
   position: absolute;
   top: 0;
@@ -604,10 +611,11 @@
 }
 
 /* ==============================================================================
-   MODO PANTALLA COMPLETA TOTAL (DESKTOP & CELULAR / REELS / 9:16)
-   - El video ocupa el 100% de la pantalla sin franjas innecesarias ni cortes
-   - Controles flotantes mínimos tipo HUD sobre el video (sin tapar el baile)
-   - Auto-ocultación de controles tras 2.8s de reproducción para máxima visibilidad
+   PANTALLA COMPLETA
+   - El video llena la pantalla; los controles van encima, en una línea, y se esconden solos.
+   - Solo se usa la clase `is-fullscreen` (la pone dance-player.js). Nada de `:fullscreen` ni
+     `:-webkit-full-screen` aquí: si el navegador no conoce uno de los dos (Firefox, iPhone con iOS
+     viejo), descarta la regla entera y la pantalla completa se queda sin estilos.
    ============================================================================== */
 
 /* Bloqueo de scroll global en body durante pantalla completa */
@@ -665,199 +673,282 @@ body.dance-fs-locked {
   display: none !important;
 }
 
-/* Estructura del reproductor en Pantalla Completa (Full Viewport / Native Fullscreen) */
-.dance-player.is-fullscreen,
-.dance-player:fullscreen,
-.dance-player:-webkit-full-screen {
-  position: fixed !important;
-  inset: 0 !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  z-index: 999999 !important;
-  background: #000 !important;
-  border-radius: 0 !important;
-  border: none !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  box-shadow: none !important;
+/* El giro intercambia los bordes: `--safe-*` es siempre el borde visto desde el video. */
+.dance-player.is-fullscreen {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 999999;
+  background: #000;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-/* El escenario ocupa el 100% absoluto de la pantalla */
-.dance-player.is-fullscreen .dance-video-stage,
-.dance-player:fullscreen .dance-video-stage,
-.dance-player:-webkit-full-screen .dance-video-stage {
-  position: absolute !important;
-  inset: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  max-height: 100% !important;
-  aspect-ratio: auto !important;
-  background: #000 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  z-index: 1 !important;
-}
-
-.dance-player.is-fullscreen .dance-video,
-.dance-player:fullscreen .dance-video,
-.dance-player:-webkit-full-screen .dance-video {
-  width: 100% !important;
-  height: 100% !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-  object-fit: contain !important;
-  background: #000 !important;
-}
-
-/* Teléfono en vertical: el video va entre el título y los controles, para que no tapen los pies.
-   Cuando los controles se esconden, crece hasta abajo. */
+/* Video horizontal en un teléfono parado, donde el navegador no deja girar la pantalla (iPhone).
+   Si la persona gira el teléfono, la ventana ya es horizontal y este giro deja de aplicar. */
 @media (orientation: portrait) {
-  .dance-player.is-fullscreen .dance-video,
-  .dance-player:fullscreen .dance-video,
-  .dance-player:-webkit-full-screen .dance-video {
-    align-self: flex-start !important;
-    height: calc(100% - 68px - env(safe-area-inset-top, 0px) - var(--hud-height, 0px)) !important;
-    margin-top: calc(68px + env(safe-area-inset-top, 0px)) !important;
-    object-position: 50% 0 !important;
+  .dance-player.is-fullscreen.is-rotated {
+    --safe-top: env(safe-area-inset-right, 0px);
+    --safe-right: env(safe-area-inset-bottom, 0px);
+    --safe-bottom: env(safe-area-inset-left, 0px);
+    --safe-left: env(safe-area-inset-top, 0px);
+    left: 100vw;
+    width: 100vh;
+    width: 100dvh;
+    height: 100vw;
+    transform: rotate(90deg);
+    transform-origin: 0 0;
+  }
+}
+
+.dance-player.is-fullscreen .dance-video-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  background: #000;
+  align-items: flex-start;
+  transition: none;
+  touch-action: manipulation;
+}
+
+.dance-player.is-fullscreen .dance-video {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+}
+
+/* Teléfono parado: con los controles a la vista, el video queda arriba de ellos para que no tapen
+   los pies. Cuando se esconden, usa toda la pantalla. */
+@media (orientation: portrait) {
+  .dance-player.is-fullscreen:not(.is-rotated) .dance-video {
     transition: height 0.28s ease;
   }
-
-  .dance-player.is-fullscreen.is-hud-hidden .dance-video,
-  .dance-player:fullscreen.is-hud-hidden .dance-video,
-  .dance-player:-webkit-full-screen.is-hud-hidden .dance-video {
-    height: calc(100% - 68px - env(safe-area-inset-top, 0px)) !important;
+  .dance-player.is-fullscreen:not(.is-rotated):not(.is-hud-hidden) .dance-video {
+    height: calc(100% - var(--hud-height, 0px));
   }
 }
 
-/* Top HUD flotante con degradado suave */
-.dance-player.is-fullscreen .dance-overlay-top,
-.dance-player:fullscreen .dance-overlay-top,
-.dance-player:-webkit-full-screen .dance-overlay-top {
-  position: absolute !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  z-index: 30 !important;
-  padding: max(12px, env(safe-area-inset-top, 12px)) 16px 14px 16px !important;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%) !important;
-  pointer-events: auto !important;
-  transition: opacity 0.28s ease, transform 0.28s ease !important;
+/* Título y salir */
+.dance-player.is-fullscreen .dance-overlay-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: calc(10px + var(--safe-top)) calc(14px + var(--safe-right)) 26px calc(14px + var(--safe-left));
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.8), transparent);
+  transition: opacity 0.28s ease;
 }
 
-.dance-player.is-fullscreen .dance-fs-title-wrap,
-.dance-player:fullscreen .dance-fs-title-wrap,
-.dance-player:-webkit-full-screen .dance-fs-title-wrap {
-  display: flex !important;
+.dance-player.is-fullscreen .dance-fs-title-wrap {
+  display: flex;
+  pointer-events: none;
 }
 
-.dance-player.is-fullscreen .dance-fs-close-btn,
-.dance-player:fullscreen .dance-fs-close-btn,
-.dance-player:-webkit-full-screen .dance-fs-close-btn {
-  display: inline-flex !important;
+.dance-player.is-fullscreen .dance-fs-close-btn {
+  display: inline-flex;
 }
 
-/* Bottom HUD flotante con controles esenciales para celular */
-.dance-player.is-fullscreen .dance-bottom-hud,
-.dance-player:fullscreen .dance-bottom-hud,
-.dance-player:-webkit-full-screen .dance-bottom-hud {
-  position: absolute !important;
-  bottom: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  z-index: 30 !important;
-  background: linear-gradient(0deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%) !important;
-  padding: 8px 14px max(14px, env(safe-area-inset-bottom, 14px)) 14px !important;
-  gap: 6px !important;
-  pointer-events: auto !important;
-  transition: opacity 0.28s ease, transform 0.28s ease !important;
+.dance-player.is-fullscreen .dance-fs-subtitle {
+  color: #e2e8f0;
 }
 
-.dance-player.is-fullscreen .dance-timeline-wrap,
-.dance-player:fullscreen .dance-timeline-wrap,
-.dance-player:-webkit-full-screen .dance-timeline-wrap {
-  background: transparent !important;
-  border-top: none !important;
-  padding: 4px 0 2px 0 !important;
-}
-
-.dance-player.is-fullscreen .dance-controls-panel,
-.dance-player:fullscreen .dance-controls-panel,
-.dance-player:-webkit-full-screen .dance-controls-panel {
-  background: transparent !important;
-  padding: 0 !important;
-  gap: 6px !important;
-}
-
-/* Ocultar elementos secundarios en pantalla completa (sin saturar la vista) */
-.dance-player.is-fullscreen .dance-tags-row,
-.dance-player:fullscreen .dance-tags-row,
-.dance-player:-webkit-full-screen .dance-tags-row,
-.dance-player.is-fullscreen .dance-shortcuts-hint,
-.dance-player:fullscreen .dance-shortcuts-hint,
-.dance-player:-webkit-full-screen .dance-shortcuts-hint,
-.dance-player.is-fullscreen .dance-speed-label,
-.dance-player:fullscreen .dance-speed-label,
-.dance-player:-webkit-full-screen .dance-speed-label,
-.dance-player.is-fullscreen .dance-loop-title,
-.dance-player:fullscreen .dance-loop-title,
-.dance-player:-webkit-full-screen .dance-loop-title {
+/* El botón de cada función ya muestra si está activa. */
+.dance-player.is-fullscreen .dance-status-badge--mirror,
+.dance-player.is-fullscreen .dance-status-badge--speed {
   display: none !important;
 }
 
-/* Panel de bucle ultra-compacto y translúcido en pantalla completa */
-.dance-player.is-fullscreen .dance-loop-panel,
-.dance-player:fullscreen .dance-loop-panel,
-.dance-player:-webkit-full-screen .dance-loop-panel {
-  background: rgba(255, 255, 255, 0.06) !important;
-  backdrop-filter: blur(8px) !important;
-  -webkit-backdrop-filter: blur(8px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  padding: 4px 8px !important;
-  border-radius: 8px !important;
-  gap: 6px !important;
+/* Controles */
+.dance-player.is-fullscreen .dance-bottom-hud {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  gap: 6px;
+  padding: 10px calc(12px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.92), rgba(0, 0, 0, 0.7) 60%, transparent);
+  transition: opacity 0.28s ease;
 }
 
-.dance-player.is-fullscreen .dance-loop-times,
-.dance-player:fullscreen .dance-loop-times,
-.dance-player:-webkit-full-screen .dance-loop-times {
-  font-size: 11px !important;
+.dance-player.is-fullscreen.is-practice-open .dance-bottom-hud {
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.92), rgba(0, 0, 0, 0.8) 85%, transparent);
 }
 
-.dance-player.is-fullscreen .dance-loop-actions .dance-btn,
-.dance-player:fullscreen .dance-loop-actions .dance-btn,
-.dance-player:-webkit-full-screen .dance-loop-actions .dance-btn {
-  min-height: 32px !important;
-  padding: 0 8px !important;
-  font-size: 11px !important;
+/* Encima del video, los botones necesitan fondo propio para leerse sobre una pared blanca. */
+.dance-player.is-fullscreen .dance-controls-row .dance-btn:not(.dance-btn--primary, .is-active),
+.dance-player.is-fullscreen .dance-speed-group {
+  background: rgba(11, 11, 12, 0.6);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
-/* Auto-ocultación del HUD al reproducir en pantalla completa (Inactividad) */
-.dance-player.is-fullscreen.is-hud-hidden .dance-overlay-top,
-.dance-player:fullscreen.is-hud-hidden .dance-overlay-top,
-.dance-player:-webkit-full-screen.is-hud-hidden .dance-overlay-top {
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: translateY(-18px) !important;
+.dance-player.is-fullscreen .dance-speed-btn:not(.is-active) {
+  color: #e2e8f0;
 }
 
-.dance-player.is-fullscreen.is-hud-hidden .dance-bottom-hud,
-.dance-player:fullscreen.is-hud-hidden .dance-bottom-hud,
-.dance-player:-webkit-full-screen.is-hud-hidden .dance-bottom-hud {
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: translateY(18px) !important;
+.dance-player.is-fullscreen .dance-timeline-bar {
+  background: rgba(255, 255, 255, 0.4);
 }
 
+.dance-player.is-fullscreen .dance-timeline-wrap {
+  padding: 6px 2px 0;
+  background: none;
+  border-top: 0;
+}
+
+.dance-player.is-fullscreen .dance-time-row {
+  color: #e2e8f0;
+}
+
+.dance-player.is-fullscreen .dance-controls-panel {
+  gap: 6px;
+  padding: 0;
+  background: none;
+}
+
+.dance-player.is-fullscreen .dance-controls-row,
+.dance-player.is-fullscreen .dance-controls-row > .dance-controls-group {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.dance-speed-cycle,
+.dance-practice-btn {
+  display: none;
+}
+
+.dance-speed-cycle.is-active {
+  background: rgba(226, 12, 20, 0.2);
+  border-color: #e20c14;
+  color: #ff8589;
+}
+
+.dance-practice-btn.is-active {
+  background: #fff;
+  border-color: #fff;
+  color: #0b0b0c;
+}
+
+.dance-player.is-fullscreen .dance-practice-btn {
+  display: inline-flex;
+}
+
+/* Angosto: un botón de velocidad en vez de cuatro, y sin texto donde el ícono alcanza. */
+.dance-player.is-fullscreen:not(.is-wide) .dance-speed-cycle {
+  display: inline-flex;
+}
+
+.dance-player.is-fullscreen:not(.is-wide) .dance-speed-group,
+.dance-player.is-fullscreen:not(.is-wide) .dance-btn--mirror span + span,
+.dance-player.is-fullscreen:not(.is-wide) .dance-practice-btn span + span {
+  display: none;
+}
+
+.dance-player.is-fullscreen:not(.is-wide) .dance-controls-row .dance-btn {
+  width: 44px;
+  padding: 0;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-controls-row,
+.dance-player.is-fullscreen.is-wide .dance-controls-row > .dance-controls-group {
+  gap: 8px;
+}
+
+.dance-player.is-fullscreen .dance-speed-label,
+.dance-player.is-fullscreen .dance-tags-row,
+.dance-player.is-fullscreen .dance-shortcuts-hint,
+.dance-player.is-fullscreen .dance-loop-title,
+.dance-player.is-fullscreen:not(.is-practice-open) .dance-loop-panel,
+.dance-player.is-fullscreen:not(.is-practice-open) .dance-steps-panel {
+  display: none !important;
+}
+
+/* Pasos y bucle A-B, detrás del botón «Pasos» */
+.dance-player.is-fullscreen .dance-steps-panel,
+.dance-player.is-fullscreen .dance-loop-panel {
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dance-player.is-fullscreen .dance-steps-panel { order: 1; }
+.dance-player.is-fullscreen .dance-loop-panel { order: 2; }
+
+/* Angosto: los cuatro botones del bucle en una fila, sin ícono. */
+.dance-player.is-fullscreen:not(.is-wide) .dance-loop-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+#videoModal .dance-player.is-fullscreen:not(.is-wide) .dance-loop-actions .dance-btn {
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.dance-player.is-fullscreen:not(.is-wide) .dance-loop-actions .material-symbols-outlined {
+  display: none;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-steps-panel {
+  flex-direction: row;
+  align-items: center;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-steps-head {
+  flex: 0 0 auto;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-steps-list {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 0;
+  scrollbar-width: none;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-loop-panel {
+  flex-direction: row;
+  align-items: center;
+}
+
+.dance-player.is-fullscreen.is-wide .dance-loop-actions {
+  flex-wrap: nowrap;
+  width: auto;
+}
+
+#videoModal .dance-player.is-fullscreen.is-wide .dance-loop-actions .dance-btn {
+  flex: 0 0 auto;
+  min-width: 44px;
+}
+
+/* En los teléfonos más angostos no caben siete botones: para salir queda «Salir», arriba. */
+@media (max-width: 350px) {
+  .dance-player.is-fullscreen:not(.is-wide) [data-element="fullscreenBtn"] {
+    display: none;
+  }
+}
+
+/* Controles escondidos */
 .dance-player.is-fullscreen.is-hud-hidden {
-  cursor: none !important;
+  cursor: none;
+}
+
+.dance-player.is-fullscreen.is-hud-hidden .dance-overlay-top,
+.dance-player.is-fullscreen.is-hud-hidden .dance-overlay-top *,
+.dance-player.is-fullscreen.is-hud-hidden .dance-bottom-hud {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Pasos del video: toca uno para ir a ese momento */
@@ -938,31 +1029,6 @@ body.dance-fs-locked {
 
 .dance-step-chip.is-current .dance-step-time {
   color: #ff9da1;
-}
-
-/* En pantalla completa: solo la fila de pasos, compacta */
-.dance-player.is-fullscreen .dance-steps-panel,
-.dance-player:fullscreen .dance-steps-panel,
-.dance-player:-webkit-full-screen .dance-steps-panel {
-  background: rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  padding: 4px 8px;
-  gap: 4px;
-}
-
-.dance-player.is-fullscreen .dance-steps-head .dance-loop-title,
-.dance-player:fullscreen .dance-steps-head .dance-loop-title,
-.dance-player:-webkit-full-screen .dance-steps-head .dance-loop-title {
-  display: none !important;
-}
-
-.dance-player.is-fullscreen .dance-step-chip,
-.dance-player:fullscreen .dance-step-chip,
-.dance-player:-webkit-full-screen .dance-step-chip {
-  min-height: 32px;
-  padding: 4px 10px;
-  font-size: 12px;
 }
 
 .dance-step-chip[hidden],

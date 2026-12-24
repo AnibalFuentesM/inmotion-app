@@ -73,6 +73,7 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
     let stepLoopPending = false;
     const dancePlayer = createDancePlayer(playerContainer, {
       videoUrl,
+      poster: record?.thumbnail_url || '',
       title: record?.step_name || 'Paso de baile',
       tags: record?.tags || [],
       style: record?.style || '',
@@ -429,7 +430,14 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   }
 
   window.addEventListener('popstate', () => {
-    if (isOpen && !history.state?.catalogVideo) close();
+    if (!isOpen || history.state?.catalogVideo) return;
+    // En pantalla completa, «Atrás» (o el gesto del iPhone) solo sale de ella; el video sigue abierto.
+    if (currentRecord && activeDancePlayer?.isFullscreen()) {
+      activeDancePlayer.exitFullscreen();
+      history.pushState({ catalogVideo: true }, '', videoHash(currentRecord));
+      return;
+    }
+    close();
   });
 
   function close() {
@@ -512,6 +520,9 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     } else if (event.key === 'Escape') {
       // En pantalla completa, Escape sale de ella (dance-player.js); el video sigue abierto.
       if (!modalElement.classList.contains('has-fullscreen-player')) requestClose();
+    } else if (activeDancePlayer) {
+      // En el reproductor de baile, ← y → son −3 s y +3 s (dance-player.js), no cambiar de video.
+      return;
     } else if (event.key === 'ArrowLeft') {
       if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
       if (currentIndex > 0) {

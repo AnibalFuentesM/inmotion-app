@@ -199,6 +199,10 @@ Se trabaja **siempre sobre esta misma app**: `academia/`, dentro de
     - `log_access_invite` anota la fecha de la invitación cuando se abre WhatsApp; no sabe si el mensaje se envió.
     - Sin la 021 la pantalla lo avisa y el resto de la app funciona igual.
 21. **El cartel de inicio (`stageFrame`).** Los cuatro inicios abren con el mismo cartel: saludo, la hora de lo que sigue en grande y los botones que más se usan. Alumnos y encargados llevan los bailarines; maestros y administración, las ondas (`stage--waves`). Debajo van primero los pendientes y lo que más se usa, en filas (`class-row`, `todo-row`), no en tarjetas. Una lista larga muestra lo primero y el resto se abre con «Ver los otros…».
+22. **Pantalla completa del reproductor (`dance-player.js`).** Todo cuelga de la clase `is-fullscreen`; en el CSS no se usa `:fullscreen` ni `:-webkit-full-screen` (un navegador que no conozca uno descarta la regla entera).
+    - Computadora, Android y iPad usan la pantalla completa del navegador. El iPhone solo la da para el reproductor de Apple, sin espejo ni pasos: ahí el reproductor cubre la ventana con CSS, y las barras de Safari solo desaparecen con la app instalada en la pantalla de inicio.
+    - Un video horizontal en un teléfono parado se gira (`turnForVideo`): `screen.orientation.lock` donde se puede y, si no, `is-rotated` con CSS. Girado, la ventana sigue siendo angosta: el ancho se mira con `is-wide`, no con `@media`, y la línea de tiempo se lee de arriba hacia abajo.
+    - Los controles van en una fila y se esconden solos; pasos y bucle A-B se abren con «Pasos». Con el teléfono parado el video queda arriba de los controles, para no tapar los pies.
 
 ## Convenciones
 
