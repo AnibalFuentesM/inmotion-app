@@ -48,7 +48,7 @@ function externalLink(url, label) {
  * @param {(player: any) => void} [onPlayerCreated]
  * @returns {HTMLElement}
  */
-function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
+function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '', onFullscreenChange) {
   const playerWrap = document.createElement('div');
   playerWrap.className = 'modal-player';
 
@@ -73,12 +73,14 @@ function buildPlayer(videoUrl, record, onPlayerCreated, stepQuery = '') {
     let stepLoopPending = false;
     const dancePlayer = createDancePlayer(playerContainer, {
       videoUrl,
+      poster: record?.thumbnail_url || '',
       title: record?.step_name || 'Paso de baile',
       tags: record?.tags || [],
       style: record?.style || '',
       level: record?.level || '',
       steps,
       stepQuery,
+      onFullscreenChange,
       onStepJump: (index, step, mode) => {
         if (!playerReady) return;
         if (mode === 'repeat' || mode === 'loop') stepLoopPending = true;
@@ -186,6 +188,9 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   /** @type {(() => void) | null} */
   let activeVideoStop = null;
   let openSource = 'card';
+  let skipNextPop = false;
+  let closeAfterPop = false;
+  let fullscreenExitAt = -Infinity;
 
   /**
    * Stop any active video or audio playback immediately.
@@ -301,7 +306,8 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
           activeDancePlayer = player;
           activeVideoStop = stopTracking || null;
         },
-        stepQuery
+        stepQuery,
+        handleFullscreenChange
       )
     );
 
@@ -420,16 +426,47 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
   // sacar a la persona del catálogo. Los botones de cerrar regresan por ese mismo camino.
   function requestClose() {
     if (!isOpen) return;
+    if (skipNextPop) {
+      closeAfterPop = true; // todavía se está quitando la entrada de pantalla completa
+      return;
+    }
     if (history.state?.catalogVideo) {
-      history.back();
+      history.go(history.state.playerFullscreen ? -2 : -1);
       return;
     }
     history.replaceState(null, '', location.pathname + location.search);
     close();
   }
 
+  // Pantalla completa también deja su entrada: «Atrás» (o el gesto del iPhone) sale de ella y el
+  // video sigue abierto. Si se sale con el botón, la entrada se quita sola. Al entrar girando el
+  // teléfono no se deja: Safari se salta las entradas creadas sin un toque, y ahí «Atrás» cierra
+  // el video, como fuera de pantalla completa.
+  function handleFullscreenChange(active, byRotation) {
+    if (active) {
+      if (!byRotation && !history.state?.playerFullscreen) {
+        history.pushState({ ...history.state, playerFullscreen: true }, '');
+      }
+      return;
+    }
+    fullscreenExitAt = performance.now();
+    if (history.state?.playerFullscreen && !skipNextPop) {
+      skipNextPop = true;
+      history.back();
+    }
+  }
+
   window.addEventListener('popstate', () => {
-    if (isOpen && !history.state?.catalogVideo) close();
+    if (skipNextPop) {
+      skipNextPop = false;
+      if (closeAfterPop) requestClose();
+      closeAfterPop = false;
+      return;
+    }
+    if (!isOpen || history.state?.playerFullscreen) return;
+    if (activeDancePlayer?.isFullscreen()) activeDancePlayer.exitFullscreen();
+    // La entrada de un video siempre lleva #video=; si ya no está, se volvió al catálogo.
+    if (!location.hash.startsWith('#video=')) close();
   });
 
   function close() {
@@ -495,12 +532,16 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     }
   });
 
-  closeButton?.addEventListener('click', requestClose);
-  backdrop?.addEventListener('click', requestClose);
+  // «Salir» de pantalla completa queda encima de la X o del fondo: un doble toque no debe cerrar el video.
+  function closeOnClick() {
+    if (performance.now() - fullscreenExitAt > 500) requestClose();
+  }
+  closeButton?.addEventListener('click', closeOnClick);
+  backdrop?.addEventListener('click', closeOnClick);
 
   modalElement.addEventListener('click', (event) => {
     if (event.target === modalElement) {
-      requestClose();
+      closeOnClick();
     }
   });
 
@@ -512,6 +553,9 @@ export function createVideoModal(modalElement, { onSaveToggle, getSearchText } =
     } else if (event.key === 'Escape') {
       // En pantalla completa, Escape sale de ella (dance-player.js); el video sigue abierto.
       if (!modalElement.classList.contains('has-fullscreen-player')) requestClose();
+    } else if (activeDancePlayer) {
+      // En el reproductor de baile, ← y → son −3 s y +3 s (dance-player.js), no cambiar de video.
+      return;
     } else if (event.key === 'ArrowLeft') {
       if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
       if (currentIndex > 0) {

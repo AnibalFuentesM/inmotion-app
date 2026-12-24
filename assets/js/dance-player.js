@@ -6,6 +6,7 @@
  * - Bucle A-B (Repetición continua de compases / cuentas de baile)
  * - Control de velocidad (0.75x para desglose técnico, 1.25x para reto de tempo)
  * - Marcadores visuales interactivos y micro-ajustes
+ * - Pantalla completa que llena el teléfono: gira los videos horizontales y esconde los controles
  * ==============================================================================
  */
 
@@ -45,6 +46,7 @@ export function escapeHtml(str) {
 /**
  * @typedef {Object} DancePlayerOptions
  * @property {string} videoUrl
+ * @property {string} [poster] Imagen que se ve mientras el video no arranca
  * @property {string} [title]
  * @property {string[]} [tags]
  * @property {Array<{ t: number, name: string }>} [steps] Pasos del video con su segundo de inicio
@@ -60,8 +62,12 @@ export function escapeHtml(str) {
  * @property {(speed: number) => void} [onSpeedChange]
  * @property {(a: number|null, b: number|null, active: boolean) => void} [onLoopChange]
  * @property {(index: number, step: { t: number, name: string }, mode: 'jump' | 'loop' | 'repeat') => void} [onStepJump]
+ * @property {(active: boolean, byRotation?: boolean) => void} [onFullscreenChange] byRotation: entró al girar el teléfono, sin tocar nada
  * @property {(isVertical: boolean, dims?: { width: number, height: number }) => void} [onOrientationDetected]
  */
+
+// «Velocidad» en pantalla completa es un solo botón: cada toque pasa a la siguiente.
+const SPEED_CYCLE = [1, 0.75, 0.5, 1.25];
 
 /**
  * Crea e inicializa el reproductor de baile dentro de un contenedor DOM
@@ -91,6 +97,7 @@ export function createDancePlayer(container, options = {}) {
         <video class="dance-video ${isMirrored ? 'is-mirrored' : ''}" 
                playsinline 
                preload="metadata"
+               ${options.poster ? `poster="${escapeHtml(options.poster)}"` : ''}
                crossorigin="anonymous">
           <source src="${options.videoUrl || ''}" type="video/mp4">
           Tu navegador no soporta reproducción de video HTML5.
@@ -181,14 +188,23 @@ export function createDancePlayer(container, options = {}) {
                 <button type="button" class="dance-speed-btn ${playbackSpeed === 1.25 ? 'is-active' : ''}" data-speed="1.25" title="1.25x (Reto de velocidad y agilidad)">1.25x</button>
               </div>
 
+              <!-- Velocidad en un solo botón (pantalla completa angosta) -->
+              <button type="button" class="dance-btn dance-speed-cycle" data-element="speedCycleBtn" title="Cambiar velocidad"></button>
+
               <!-- Botón MODO ESPEJO -->
               <button type="button" class="dance-btn dance-btn--mirror ${isMirrored ? 'is-active' : ''}" data-element="mirrorBtn" title="Modo Espejo (Atajo: M)">
                 <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">flip</span>
                 <span>Espejo</span>
               </button>
 
+              <!-- Abre los pasos y el bucle A-B sobre el video (solo en pantalla completa) -->
+              <button type="button" class="dance-btn dance-practice-btn" data-element="practiceBtn" aria-expanded="false" title="Pasos y bucle A-B">
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 18px;">format_list_numbered</span>
+                <span>Pasos</span>
+              </button>
+
               <!-- Botón Pantalla Completa -->
-              <button type="button" class="dance-btn dance-btn--icon" data-element="fullscreenBtn" aria-label="Pantalla completa" title="Pantalla completa">
+              <button type="button" class="dance-btn dance-btn--icon" data-element="fullscreenBtn" aria-label="Pantalla completa" title="Pantalla completa (Atajo: F)">
                 <span class="material-symbols-outlined" aria-hidden="true" data-element="fullscreenIcon" style="font-size: 18px;">fullscreen</span>
               </button>
             </div>
@@ -263,6 +279,7 @@ export function createDancePlayer(container, options = {}) {
             <span><kbd>A</kbd> Fijar A</span>
             <span><kbd>B</kbd> Fijar B</span>
             <span><kbd>L</kbd> Bucle</span>
+            <span><kbd>F</kbd> Pantalla completa</span>
             <span><kbd>←</kbd> <kbd>→</kbd> ±3 seg</span>
             <span><kbd>1</kbd> 0.75x</span>
             <span><kbd>2</kbd> 1.0x</span>
@@ -296,6 +313,8 @@ export function createDancePlayer(container, options = {}) {
   const playBtnIcon = container.querySelector('[data-element="playBtnIcon"]');
   const skipBackBtn = container.querySelector('[data-element="skipBackBtn"]');
   const skipForwardBtn = container.querySelector('[data-element="skipForwardBtn"]');
+  const speedCycleBtn = container.querySelector('[data-element="speedCycleBtn"]');
+  const practiceBtn = container.querySelector('[data-element="practiceBtn"]');
   const mirrorBtn = container.querySelector('[data-element="mirrorBtn"]');
   const fullscreenBtn = container.querySelector('[data-element="fullscreenBtn"]');
   const fullscreenIcon = container.querySelector('[data-element="fullscreenIcon"]');
@@ -320,6 +339,7 @@ export function createDancePlayer(container, options = {}) {
   } catch {
     // Si preservesPitch no está soportado en browsers antiguos
   }
+  paintSpeedCycle();
 
   function renderTagsHtml(tagsList) {
     if (!tagsList || !tagsList.length) {
@@ -420,11 +440,15 @@ export function createDancePlayer(container, options = {}) {
       if (isCurrent) chip.setAttribute('aria-current', 'true');
       else chip.removeAttribute('aria-current');
     });
-    const chip = stepsList.querySelector(`[data-step-index="${index}"]`);
-    if (chip && typeof chip.scrollIntoView === 'function' && stepsList.scrollWidth > stepsList.clientWidth) {
-      const left = chip.offsetLeft - (stepsList.clientWidth - chip.offsetWidth) / 2;
-      stepsList.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
-    }
+    showCurrentStep();
+  }
+
+  /** Corre la fila de pasos hasta el que se está viendo. */
+  function showCurrentStep() {
+    const chip = stepsList?.querySelector('.dance-step-chip.is-current');
+    if (!chip || stepsList.scrollWidth <= stepsList.clientWidth) return;
+    const left = chip.offsetLeft - stepsList.offsetLeft - (stepsList.clientWidth - chip.offsetWidth) / 2;
+    stepsList.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
   }
 
   function loopStep(index) {
@@ -547,6 +571,12 @@ export function createDancePlayer(container, options = {}) {
     }
   }
 
+  function paintSpeedCycle() {
+    speedCycleBtn.textContent = `${playbackSpeed}x`;
+    speedCycleBtn.setAttribute('aria-label', `Velocidad ${playbackSpeed}x. Toca para cambiarla`);
+    speedCycleBtn.classList.toggle('is-active', playbackSpeed !== 1);
+  }
+
   function setSpeed(speed) {
     playbackSpeed = Number(speed) || 1.0;
     try {
@@ -557,6 +587,7 @@ export function createDancePlayer(container, options = {}) {
       const val = parseFloat(btn.dataset.speed);
       btn.classList.toggle('is-active', val === playbackSpeed);
     });
+    paintSpeedCycle();
 
     if (playbackSpeed !== 1.0) {
       speedBadge.style.display = 'inline-flex';
@@ -638,16 +669,33 @@ export function createDancePlayer(container, options = {}) {
     video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + seconds));
   }
 
-  // --- GESTIÓN DE PANTALLA COMPLETA TOTAL (DESKTOP & CELULAR) ---
+  // --- PANTALLA COMPLETA ---
+  // Todo cuelga de la clase `is-fullscreen`. La pantalla completa del navegador se suma donde existe
+  // (computadora, Android, iPad); el iPhone solo la da para el reproductor de Apple, que no tiene
+  // espejo ni pasos, así que ahí el reproductor cubre la ventana con CSS.
+  // Un video horizontal en un teléfono parado se gira para llenar la pantalla: con
+  // `screen.orientation.lock` si el navegador deja, o con CSS (`is-rotated`).
+  const landscapeQuery = window.matchMedia('(orientation: landscape)');
   let isFsActive = false;
   let nativeFsTriggered = false;
+  let sawLandscape = false;
   let hudTimer = null;
+  let fsExitAt = -Infinity;
 
-  function isFullscreenActive() {
-    return (
-      Boolean(document.fullscreenElement || document.webkitFullscreenElement) ||
-      playerRoot.classList.contains('is-fullscreen')
-    );
+  function isPhone() {
+    return window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+  }
+
+  function isHorizontalVideo() {
+    return video.videoWidth > video.videoHeight;
+  }
+
+  function isRotated() {
+    return playerRoot.classList.contains('is-rotated') && !landscapeQuery.matches;
+  }
+
+  function isHudHidden() {
+    return playerRoot.classList.contains('is-hud-hidden');
   }
 
   function clearHudHideTimer() {
@@ -657,36 +705,70 @@ export function createDancePlayer(container, options = {}) {
     }
   }
 
+  // Los controles se esconden solos. También en pausa (con más tiempo), para poder ver los pies
+  // en el cuadro detenido; pero no antes de la primera reproducción ni al terminar el video.
   function scheduleHudHide() {
     clearHudHideTimer();
-    if (!isFullscreenActive() || video.paused) {
-      playerRoot.classList.remove('is-hud-hidden');
-      return;
-    }
+    if (!isFsActive) return;
+    if (video.paused && (!video.played.length || video.ended)) return;
+    const practiceOpen = playerRoot.classList.contains('is-practice-open');
+    const delay = practiceOpen ? 7000 : video.paused ? 4000 : 2800;
     hudTimer = setTimeout(() => {
-      if (isFullscreenActive() && !video.paused) {
-        playerRoot.classList.add('is-hud-hidden');
-      }
-    }, 2800);
+      if (!isFsActive) return;
+      if (isScrubbing) scheduleHudHide();
+      else playerRoot.classList.add('is-hud-hidden');
+    }, delay);
   }
 
   function wakeHud() {
     playerRoot.classList.remove('is-hud-hidden');
-    if (isFullscreenActive() && !video.paused) {
-      scheduleHudHide();
-    }
+    scheduleHudHide();
+  }
+
+  function setPracticeOpen(open) {
+    playerRoot.classList.toggle('is-practice-open', open);
+    practiceBtn.classList.toggle('is-active', open);
+    practiceBtn.setAttribute('aria-expanded', String(open));
+    if (open) showCurrentStep();
   }
 
   function updateFullscreenButtons(inFs) {
-    fullscreenBtn.setAttribute('title', inFs ? 'Salir de pantalla completa' : 'Pantalla completa');
+    fullscreenBtn.setAttribute('title', inFs ? 'Salir de pantalla completa (Atajo: F)' : 'Pantalla completa (Atajo: F)');
     fullscreenBtn.setAttribute('aria-label', inFs ? 'Salir de pantalla completa' : 'Pantalla completa');
     if (fullscreenIcon) {
       fullscreenIcon.textContent = inFs ? 'fullscreen_exit' : 'fullscreen';
     }
   }
 
-  function enterFullscreenMode() {
+  function nativeFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  function exitNativeFullscreen() {
+    const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exitFs || !nativeFullscreenElement()) return;
+    try {
+      const res = exitFs.call(document);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {}
+  }
+
+  /** Video horizontal en un teléfono parado: se gira para que llene la pantalla. */
+  async function turnForVideo() {
+    if (!isFsActive || !isPhone() || !isHorizontalVideo() || landscapeQuery.matches) return;
+    if (nativeFsTriggered && screen.orientation && typeof screen.orientation.lock === 'function') {
+      try {
+        await screen.orientation.lock('landscape');
+        await new Promise((resolve) => setTimeout(resolve, 600)); // lo que tarda la pantalla en girar
+      } catch {}
+    }
+    if (isFsActive && !landscapeQuery.matches) playerRoot.classList.add('is-rotated');
+  }
+
+  function enterFullscreenMode({ byRotation = false } = {}) {
+    if (isFsActive) return;
     isFsActive = true;
+    sawLandscape = landscapeQuery.matches;
     playerRoot.classList.add('is-fullscreen');
     document.body.classList.add('dance-fs-locked');
 
@@ -697,36 +779,39 @@ export function createDancePlayer(container, options = {}) {
     }
 
     updateFullscreenButtons(true);
+    wakeHud();
+    options.onFullscreenChange?.(true, byRotation);
 
-    // Intentar API nativa de Fullscreen si el navegador la soporta
-    const requestFs =
-      playerRoot.requestFullscreen ||
-      playerRoot.webkitRequestFullscreen ||
-      playerRoot.mozRequestFullScreen ||
-      playerRoot.msRequestFullscreen;
-
-    if (requestFs && !document.fullscreenElement && !document.webkitFullscreenElement) {
+    // Se pide sobre el contenedor y no sobre el reproductor: el navegador le pone `transform: none`
+    // al elemento en pantalla completa y anularía el giro.
+    const requestFs = container.requestFullscreen || container.webkitRequestFullscreen;
+    let request;
+    if (requestFs && !nativeFullscreenElement()) {
       nativeFsTriggered = true;
       try {
-        const res = requestFs.call(playerRoot);
-        if (res && typeof res.catch === 'function') {
-          res.catch(() => {
-            nativeFsTriggered = false;
-          });
-        }
-      } catch {
-        nativeFsTriggered = false;
+        request = requestFs.call(container, { navigationUI: 'hide' });
+      } catch (err) {
+        request = Promise.reject(err);
       }
     }
-
-    wakeHud();
+    Promise.resolve(request)
+      .catch(() => {
+        nativeFsTriggered = false;
+      })
+      .then(() => {
+        // Si salió antes de que el navegador respondiera, no dejarlo en pantalla completa.
+        if (isFsActive) turnForVideo();
+        else exitNativeFullscreen();
+      });
   }
 
   function exitFullscreenMode() {
+    if (!isFsActive) return;
     isFsActive = false;
+    fsExitAt = performance.now();
     nativeFsTriggered = false;
-    playerRoot.classList.remove('is-fullscreen');
-    playerRoot.classList.remove('is-hud-hidden');
+    playerRoot.classList.remove('is-fullscreen', 'is-hud-hidden', 'is-rotated');
+    setPracticeOpen(false);
     document.body.classList.remove('dance-fs-locked');
 
     const modal = playerRoot.closest('#videoModal');
@@ -736,26 +821,15 @@ export function createDancePlayer(container, options = {}) {
 
     updateFullscreenButtons(false);
     clearHudHideTimer();
-
-    // Salir de pantalla completa nativa si está activa
-    const exitFs =
-      document.exitFullscreen ||
-      document.webkitExitFullscreen ||
-      document.mozCancelFullScreen ||
-      document.msExitFullscreen;
-
-    if (exitFs && (document.fullscreenElement || document.webkitFullscreenElement)) {
-      try {
-        const res = exitFs.call(document);
-        if (res && typeof res.catch === 'function') {
-          res.catch(() => {});
-        }
-      } catch {}
-    }
+    try {
+      screen.orientation?.unlock?.();
+    } catch {}
+    exitNativeFullscreen();
+    options.onFullscreenChange?.(false);
   }
 
   function toggleFullscreen() {
-    if (isFullscreenActive()) {
+    if (isFsActive) {
       exitFullscreenMode();
     } else {
       enterFullscreenMode();
@@ -763,25 +837,46 @@ export function createDancePlayer(container, options = {}) {
   }
 
   function handleFsChange() {
-    const isNativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    if (!isNativeFs && playerRoot.classList.contains('is-fullscreen') && nativeFsTriggered) {
+    if (!nativeFullscreenElement() && nativeFsTriggered) {
       exitFullscreenMode();
     }
   }
 
-  // Alto real de los controles: en vertical, el video usa el espacio que queda libre arriba.
+  // Con un video horizontal, girar el teléfono entra a pantalla completa y volver a pararlo sale.
+  function handleOrientationChange() {
+    if (!isPhone() || !isHorizontalVideo()) return;
+    if (landscapeQuery.matches) {
+      if (isFsActive) sawLandscape = true;
+      else enterFullscreenMode({ byRotation: true });
+    } else if (isFsActive && sawLandscape) {
+      exitFullscreenMode();
+    }
+  }
+
+  // Alto real de los controles: con el teléfono parado, el video usa el espacio que queda libre arriba.
+  // El ancho se mide aquí y no con @media porque, girado con CSS, la ventana sigue siendo angosta:
+  // `is-row`, el panel de pasos cabe en dos filas; `is-wide`, además, todos los controles con texto.
   const hudObserver = new ResizeObserver(([entry]) => {
     playerRoot.style.setProperty('--hud-height', `${Math.ceil(entry.target.offsetHeight)}px`);
+    playerRoot.classList.toggle('is-wide', entry.target.offsetWidth >= 640);
+    playerRoot.classList.toggle('is-row', entry.target.offsetWidth >= 480);
   });
   hudObserver.observe(container.querySelector('[data-element="bottomHud"]'));
 
   document.addEventListener('fullscreenchange', handleFsChange);
   document.addEventListener('webkitfullscreenchange', handleFsChange);
+  landscapeQuery.addEventListener?.('change', handleOrientationChange);
 
-  // Escuchar toques e interacciones para mostrar HUD
-  playerRoot.addEventListener('pointermove', wakeHud);
-  playerRoot.addEventListener('pointerdown', wakeHud);
-  playerRoot.addEventListener('touchstart', wakeHud, { passive: true });
+  // Con los controles escondidos, el primer toque solo los muestra. No se muestran al apoyar el dedo
+  // sino al soltarlo (clic): si no, el mismo toque pausaba el video o caía en un botón recién aparecido.
+  let tapWakesHud = false;
+  playerRoot.addEventListener('pointerdown', (e) => {
+    tapWakesHud = isHudHidden() && e.pointerType !== 'mouse';
+    if (!tapWakesHud) wakeHud();
+  });
+  playerRoot.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' || !isHudHidden()) wakeHud();
+  });
 
   // --- EVENT LISTENERS DEL VIDEO ---
 
@@ -789,17 +884,16 @@ export function createDancePlayer(container, options = {}) {
     playBtnIcon.textContent = 'pause';
     playBtn.setAttribute('aria-label', 'Pausar');
     flashCenterIcon('play_arrow');
-    if (isFullscreenActive()) {
-      scheduleHudHide();
-    }
+    scheduleHudHide();
   });
 
   video.addEventListener('pause', () => {
+    // Un bucle que llega al final del video vuelve a empezar solo: no es una pausa de la persona.
+    if (!video.paused || (isLoopActive && video.ended)) return;
     playBtnIcon.textContent = 'play_arrow';
     playBtn.setAttribute('aria-label', 'Reproducir');
     flashCenterIcon('pause');
-    clearHudHideTimer();
-    playerRoot.classList.remove('is-hud-hidden');
+    wakeHud();
   });
 
   function checkOrientation() {
@@ -807,6 +901,7 @@ export function createDancePlayer(container, options = {}) {
       const isVertical = video.videoHeight > video.videoWidth;
       stage.classList.toggle('is-vertical', isVertical);
       playerRoot.classList.toggle('is-vertical', isVertical);
+      if (isFsActive && !playerRoot.classList.contains('is-rotated')) turnForVideo();
 
       if (typeof options.onOrientationDetected === 'function') {
         options.onOrientationDetected(isVertical, {
@@ -875,26 +970,32 @@ export function createDancePlayer(container, options = {}) {
   }
 
   // Clic en el video reproduce/pausa o despierta controles en móvil
+  // El segundo clic de un doble clic en «Salir» cae sobre el video: no cuenta.
+  const justLeftFullscreen = () => performance.now() - fsExitAt < 500;
   stage.addEventListener('click', (e) => {
+    if (justLeftFullscreen()) return;
     if (e.target.closest('.dance-status-badge') || e.target.closest('.dance-fs-close-btn')) return;
 
-    if (isFullscreenActive() && playerRoot.classList.contains('is-hud-hidden')) {
+    if (tapWakesHud) {
+      tapWakesHud = false;
       wakeHud();
       return;
     }
 
     togglePlay();
-    if (isFullscreenActive()) {
-      wakeHud();
-    }
+  });
+
+  // Doble clic con el mouse, como en cualquier reproductor. En el teléfono, dos toques son dos toques.
+  stage.addEventListener('dblclick', () => {
+    if (window.matchMedia('(pointer: fine)').matches && !justLeftFullscreen()) toggleFullscreen();
   });
 
   // Barra de progreso y scrubber
   function seekTo(event) {
     const rect = timelineBar.getBoundingClientRect();
-    const clientX = event.clientX || (event.touches && event.touches[0].clientX) || 0;
-    const clickX = Math.max(0, Math.min(rect.width, clientX - rect.left));
-    const pct = clickX / rect.width;
+    // Girada con CSS, la barra corre de arriba hacia abajo en la pantalla.
+    const along = isRotated() ? (event.clientY - rect.top) / rect.height : (event.clientX - rect.left) / rect.width;
+    const pct = Math.max(0, Math.min(1, along));
     if (video.duration) {
       video.currentTime = pct * video.duration;
       progressFill.style.width = `${pct * 100}%`;
@@ -914,12 +1015,11 @@ export function createDancePlayer(container, options = {}) {
     }
   });
 
-  timelineBar.addEventListener('pointerup', (e) => {
-    if (isScrubbing) {
-      isScrubbing = false;
-      timelineBar.releasePointerCapture(e.pointerId);
-    }
-  });
+  function endScrub() {
+    isScrubbing = false;
+  }
+  timelineBar.addEventListener('pointerup', endScrub);
+  timelineBar.addEventListener('pointercancel', endScrub);
 
   // Botones de control
   playBtn.addEventListener('click', togglePlay);
@@ -927,6 +1027,13 @@ export function createDancePlayer(container, options = {}) {
   skipForwardBtn.addEventListener('click', () => skip(3));
   mirrorBtn.addEventListener('click', () => toggleMirror());
   fullscreenBtn.addEventListener('click', toggleFullscreen);
+  practiceBtn.addEventListener('click', () => {
+    setPracticeOpen(!playerRoot.classList.contains('is-practice-open'));
+    scheduleHudHide();
+  });
+  speedCycleBtn.addEventListener('click', () => {
+    setSpeed(SPEED_CYCLE[(SPEED_CYCLE.indexOf(playbackSpeed) + 1) % SPEED_CYCLE.length]);
+  });
 
   if (fsExitTopBtn) {
     fsExitTopBtn.addEventListener('click', (e) => {
@@ -949,8 +1056,11 @@ export function createDancePlayer(container, options = {}) {
   // Atajos de teclado (cuando no se está escribiendo en un input)
   function handleKeyDown(e) {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    // Cmd+F, Cmd+A, Ctrl+L… son del navegador, no del reproductor.
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isFsActive) wakeHud();
 
-    if (e.code === 'Escape' && isFullscreenActive()) {
+    if (e.code === 'Escape' && isFsActive) {
       e.preventDefault();
       exitFullscreenMode();
     } else if (e.code === 'Space') {
@@ -1030,6 +1140,8 @@ export function createDancePlayer(container, options = {}) {
     toggleLoop,
     clearLoop,
     toggleFullscreen,
+    isFullscreen: () => isFsActive,
+    exitFullscreen: exitFullscreenMode,
     play() {
       return video.play();
     },
@@ -1041,6 +1153,7 @@ export function createDancePlayer(container, options = {}) {
       hudObserver.disconnect();
       document.removeEventListener('fullscreenchange', handleFsChange);
       document.removeEventListener('webkitfullscreenchange', handleFsChange);
+      landscapeQuery.removeEventListener?.('change', handleOrientationChange);
       clearHudHideTimer();
       exitFullscreenMode();
       try {
